@@ -2,6 +2,8 @@ extends Node
 ## Menus, the run (level after level), saving, and the clock that drives the rules.
 const Sim := preload("res://rules/sim.gd")
 const Loot := preload("res://rules/loot.gd")
+const Skills := preload("res://rules/skills.gd")
+const Map := preload("res://rules/map.gd")
 const Look := preload("res://view/look.gd")
 const World := preload("res://view/world.gd")
 const Painted := preload("res://view/painted.gd")
@@ -98,6 +100,8 @@ func _level(cls: int, depth: int, carry: Dictionary) -> void:
 	touch.release()
 	_end_in = 0.0
 	_acc = 0.0
+	if sim.has_trader and bot == null:
+		show_shop()
 
 
 func _apply_tune() -> void:
@@ -152,8 +156,8 @@ func _show_events() -> void:
 		snd.play(str(e[0]), 0.7)
 
 
-## a change of gear happens at once, also while the bag is open
-func _bag_action(k: String, value: Variant) -> void:
+## a change of gear or skill happens at once, also while a page is open
+func _act(k: String, value: Variant, again: Callable) -> void:
 	var o := Sim.Order.new()
 	o.set(k, value)
 	var was_lit := sim.lit
@@ -161,7 +165,108 @@ func _bag_action(k: String, value: Variant) -> void:
 	sim.step(o)
 	sim.lit = was_lit
 	_show_events()
-	show_bag()
+	_save_run()
+	again.call()
+
+
+func _bag_action(k: String, value: Variant) -> void:
+	_act(k, value, show_bag)
+
+
+## back to where the page was opened from
+func _resume() -> void:
+	if sim.lit:
+		show_cleared()
+	else:
+		_close()
+
+
+func trade() -> void:
+	if playing() and sim.at_trader():
+		show_shop()
+
+
+func show_skills() -> void:
+	if sim == null:
+		return
+	var p := sim.points()
+	var box := _open("skills", "SKILLS  -  level %d, %d point%s" % [sim.level, p, "" if p == 1 else "s"], 1800.0, 0.94)
+	get_tree().paused = true
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 18)
+	box.add_child(cols)
+	var lists: Array[VBoxContainer] = []
+	for i in 3:
+		var v := VBoxContainer.new()
+		v.custom_minimum_size.x = 588
+		v.add_theme_constant_override("separation", 10)
+		cols.add_child(v)
+		_label(v, Skills.BRANCHES[sim.cls][i], 34, Look.GOLD)
+		lists.append(v)
+	var all := Skills.of(sim.cls)
+	all.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.row < b.row)
+	for s: Dictionary in all:
+		var have := sim.rank(s.id)
+		var open := Skills.open(sim.cls, sim.ranks, s)
+		var id: String = s.id
+		var up := Skills.above(sim.cls, s)
+		var line: String = s.text if open else "first learn: %s" % up.name
+		var b := _button(lists[s.col], "%s   %d/%d\n%s" % [s.name, have, s.max, line], func() -> void: _act("learn", id, show_skills))
+		b.custom_minimum_size.y = 142
+		b.add_theme_font_size_override("font_size", 30)
+		b.disabled = p <= 0 or not open or have >= int(s.max)
+		if have > 0:
+			b.add_theme_stylebox_override("disabled", _style(Look.BG0, Look.OK, 3))
+			b.add_theme_color_override("font_disabled_color", Look.TEXT)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_child(row)
+	_button(row, "START OVER (free)", func() -> void: _act("forget", true, show_skills)).custom_minimum_size.x = 480
+	_button(row, "GO ON", _resume, true).custom_minimum_size.x = 480
+
+
+func show_shop() -> void:
+	if sim == null or not sim.has_trader:
+		return
+	var box := _open("shop", "THE TRADER  -  %d GOLD" % sim.gold, 1500.0, 0.92)
+	get_tree().paused = true
+	_label(box, "\"You came back out of the Void? Then you can pay.\"", 26, Look.MUTED)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.y = 500
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	box.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
+	for it: Dictionary in sim.shop:
+		var line := HBoxContainer.new()
+		list.add_child(line)
+		var worn := ""
+		if sim.gear.has(it.slot):
+			worn = "     now: %s" % Loot.describe(sim.gear[it.slot])
+		var l := _label(line, "%s  [%s %s]\n%s%s" % [it.name, Loot.RANKS[it.rank], it.slot, Loot.describe(it), worn], 24, Look.RANK_COLORS[it.rank])
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var id: int = it.id
+		var b := _button(line, "BUY %d" % Loot.price(it), func() -> void: _act("buy", id, show_shop))
+		b.custom_minimum_size.x = 260
+		b.disabled = sim.gold < Loot.price(it)
+	if sim.shop.is_empty():
+		_label(list, "Nothing left on the blanket.", 28, Look.MUTED)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_child(row)
+	var g := _button(row, "UNSEEN PIECE  %d" % sim.gamble_price(), func() -> void: _act("gamble", true, show_shop))
+	g.custom_minimum_size.x = 520
+	g.disabled = sim.gold < sim.gamble_price()
+	var t := _button(row, "FILL TEA  %d" % sim.refill_price(), func() -> void: _act("refill", true, show_shop))
+	t.custom_minimum_size.x = 380
+	t.disabled = sim.gold < sim.refill_price() or sim.teas >= sim.max_teas()
+	var row2 := HBoxContainer.new()
+	row2.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_child(row2)
+	_button(row2, "BAG", show_bag).custom_minimum_size.x = 450
+	_button(row2, "GO ON", _resume, true).custom_minimum_size.x = 450
 
 
 # ---------------------------------------------------------------- saving
@@ -205,7 +310,7 @@ func saved_run() -> Dictionary:
 		return {}
 	var f := FileAccess.open("user://run.sav", FileAccess.READ)
 	var v: Variant = f.get_var() if f != null else null
-	if v is Dictionary and v.get("version") == Look.VERSION:
+	if v is Dictionary and v.get("version") in ["0.1", Look.VERSION]:
 		return v
 	return {}
 
@@ -320,7 +425,7 @@ func show_main() -> void:
 
 func show_help() -> void:
 	var box := _open("help", "CONTROLS", 1500.0, 1.0)
-	_label(box, "KEYBOARD AND MOUSE\nWASD or left click: walk.  Left click on an enemy: attack.  Shift + click: attack where you point.\nRight click: block / volley.  1 and 2: skills.  Space: dodge.  Q: tea.  I: bag.  Esc: pause.\n\nTOUCH\nLeft thumb: walk.  ATTACK (hold), BLOCK or VOLLEY, DASH or RAIN, WHIRL or SNARE, DODGE, TEA.\nThe game aims for you. BAG and pause are top right.\n\nGAMEPAD\nLeft stick: walk.  Right stick: aim.  X or right trigger: attack.  B: dodge.  LB, Y, RB: skills.  Cross up: tea.\n\nThe archer draws by holding the attack: a full draw goes through several enemies.\nThe samurai who blocks just before a hit throws the attacker back.", 30)
+	_label(box, "KEYBOARD AND MOUSE\nWASD or left click: walk.  Left click on an enemy: attack.  Shift + click: attack where you point.\nRight click: block / volley.  1 and 2: skills.  Space: dodge.  Q: tea.  I: bag.  T: skills.  E: trade.  Esc: pause.\n\nTOUCH\nLeft thumb: walk.  ATTACK (hold), BLOCK or VOLLEY, DASH or RAIN, WHIRL or SNARE, DODGE, TEA.\nThe game aims for you. SKILLS, BAG and pause are top right.\n\nGAMEPAD\nLeft stick: walk.  Right stick: aim.  X or right trigger: attack.  B: dodge.  LB, Y, RB: skills.  Cross up: tea, left: skills, down: trade.\n\nThe archer draws by holding the attack: a full draw goes through several enemies.\nThe samurai who blocks just before a hit throws the attacker back.", 30)
 	_button(box, "BACK", show_main, true)
 
 
@@ -330,6 +435,7 @@ func pause() -> void:
 	var box := _open("pause", "PAUSE")
 	get_tree().paused = true
 	_button(box, "GO ON", _close, true)
+	_button(box, "SKILLS", show_skills)
 	_button(box, "BAG", show_bag)
 	_button(box, "TUNING", show_tuning)
 	_button(box, "SETTINGS", func() -> void: show_settings(_back_to_pause))
@@ -438,26 +544,18 @@ func show_bag() -> void:
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_child(row)
 	_button(row, "WEAR THE BEST", func() -> void: _bag_action("best", true)).custom_minimum_size.x = 420
-	_button(row, "GO ON", _close, true).custom_minimum_size.x = 420
+	_button(row, "GO ON", _resume, true).custom_minimum_size.x = 420
 
 
 func show_cleared() -> void:
 	var box := _open("cleared", "THE LANTERN BURNS")
 	_label(box, "Province %d is yours again.\n%d Unlit cut down, %d gold." % [sim.depth, sim.kills, sim.gold], 32)
 	_button(box, "ON TO PROVINCE %d" % (sim.depth + 1), func() -> void: _level(sim.cls, sim.depth + 1, sim.carry()), true)
-	_button(box, "BAG", _bag_after_clear)
+	_button(box, "SKILLS  (%d to spend)" % sim.points(), show_skills)
+	_button(box, "BAG", show_bag)
 	_button(box, "MAIN MENU", func() -> void:
 		_level(sim.cls, sim.depth + 1, sim.carry())
 		show_main())
-
-
-func _bag_after_clear() -> void:
-	show_bag()
-	# "GO ON" in the bag leads back here
-	var last: Button = _sheet.find_children("*", "Button", true, false).back()
-	for c in last.pressed.get_connections():
-		last.pressed.disconnect(c.callable)
-	last.pressed.connect(show_cleared)
 
 
 func show_death() -> void:
@@ -476,10 +574,20 @@ func show_death() -> void:
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo:
 		match e.physical_keycode:
+			KEY_T:
+				if playing():
+					show_skills()
+				elif page == "skills" and not sim.lit:
+					_close()
+			KEY_E:
+				if playing():
+					trade()
+				elif page == "shop":
+					_close()
 			KEY_ESCAPE, KEY_P:
 				if page == "":
 					pause()
-				elif page in ["pause", "bag", "tuning"] and not sim.lit:
+				elif page in ["pause", "bag", "tuning", "skills", "shop"] and not sim.lit:
 					_close()
 				elif page == "help":
 					show_main()
@@ -505,6 +613,10 @@ func _unhandled_input(e: InputEvent) -> void:
 				_close()
 		elif e.button_index == JOY_BUTTON_BACK and playing():
 			show_bag()
+		elif e.button_index == JOY_BUTTON_DPAD_LEFT and playing():
+			show_skills()
+		elif e.button_index == JOY_BUTTON_DPAD_DOWN and playing():
+			trade()
 
 
 func _notification(what: int) -> void:

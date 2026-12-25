@@ -4,6 +4,7 @@ extends RefCounted
 const Rng := preload("res://rules/rng.gd")
 const Map := preload("res://rules/map.gd")
 const Loot := preload("res://rules/loot.gd")
+const Skills := preload("res://rules/skills.gd")
 const DT := 1.0 / 60.0
 const SAMURAI := 0
 const YUMI := 1
@@ -11,8 +12,26 @@ const CREEPER := 0
 const HUSK := 1
 const SPITTER := 2
 const BRUTE := 3
+const WISP := 4                          ## races in and bursts
+const CRAWLER := 5                       ## leaps from a distance
+const MOTHER := 6                        ## only in the Void: births creepers
+const STALKER := 7                       ## only in the Void: steps through the dark behind you
+const ECLIPSE := 8                       ## the lord of a Void province
+const KIND_COUNT := 9
+const XP := [3, 8, 8, 30, 3, 10, 30, 20, 300]
+## which creatures a zone sends: creeper, husk, spitter, wisp, crawler, mother, stalker
+const MIX := [
+	[50, 25, 15, 6, 4, 0, 0],
+	[62, 14, 8, 6, 10, 0, 0],
+	[36, 24, 14, 24, 2, 0, 0],
+	[34, 42, 14, 4, 6, 0, 0],
+	[32, 14, 24, 4, 26, 0, 0],
+	[18, 18, 10, 16, 12, 8, 18],
+]
+## twelve directions around, written out for the ring of the Eclipse
+const RING := [[1.0, 0.0], [0.866025, 0.5], [0.5, 0.866025], [0.0, 1.0], [-0.5, 0.866025], [-0.866025, 0.5], [-1.0, 0.0], [-0.866025, -0.5], [-0.5, -0.866025], [0.0, -1.0], [0.5, -0.866025], [0.866025, -0.5]]
 ## life, speed (m/s), radius, hit, reach, wind-up (s), rest after a hit (s), gold
-const KINDS := [[20.0, 3.1, 0.34, 5.0, 0.55, 0.30, 0.8, 2], [62.0, 2.3, 0.42, 10.0, 0.75, 0.50, 1.1, 5], [40.0, 2.0, 0.40, 8.0, 8.0, 0.60, 2.2, 6], [300.0, 1.5, 0.80, 26.0, 1.4, 0.90, 1.8, 30]]
+const KINDS := [[20.0, 3.1, 0.34, 5.0, 0.55, 0.30, 0.8, 2], [62.0, 2.3, 0.42, 10.0, 0.75, 0.50, 1.1, 5], [40.0, 2.0, 0.40, 8.0, 8.0, 0.60, 2.2, 6], [300.0, 1.5, 0.80, 26.0, 1.4, 0.90, 1.8, 30], [14.0, 4.3, 0.30, 16.0, 0.6, 0.45, 1.0, 2], [48.0, 2.7, 0.46, 12.0, 4.0, 0.55, 2.4, 6], [140.0, 1.3, 0.70, 8.0, 9.0, 1.00, 4.5, 20], [75.0, 2.7, 0.40, 16.0, 0.8, 0.40, 1.3, 12], [1100.0, 1.7, 1.30, 30.0, 2.6, 1.10, 2.0, 250]]
 const R_HERO := 0.38
 ## directions turned by 14 degrees, written out because sin and cos are not exact everywhere
 const C14 := 0.970295726
@@ -36,6 +55,11 @@ class Order:
 	var equip := 0                       ## item id
 	var sell := 0
 	var best := false                    ## put on the best of everything, sell nothing
+	var learn := ""                      ## skill id
+	var forget := false                  ## give all skill points back
+	var buy := 0                         ## item id at the trader
+	var gamble := false                  ## an unseen piece
+	var refill := false                  ## tea at the trader
 
 
 class Mob:
@@ -53,8 +77,23 @@ class Mob:
 	var ky := 0.0
 	var hurt := 0.0
 	var dead := false
+	var leap := 0.0                      ## crawler in the air
+	var lx := 0.0
+	var ly := 0.0
+	var leapt_hit := false
+	var turn := 0                        ## which of its tricks comes next
+	var born := 0
 
 
+var zone := 0
+var xp := 0
+var level := 1
+var ranks := {}                          ## skill id -> rank
+var shop: Array = []                     ## what the trader offers in this province
+var has_trader := false                  ## he waits after every Void province
+var trader_x := 0.0
+var trader_y := 0.0
+var thorn_time := 0.0
 var rng: Rng
 var map := Map.new()
 var cls := 0
@@ -116,7 +155,8 @@ func setup(seed_value: int, hero: int, level := 1, carry := {}) -> void:
 	rng = Rng.new(seed_value * 7919 + level)
 	cls = hero
 	depth = level
-	map.build(rng)
+	zone = zone_of(seed_value, level)
+	map.build(rng, zone)
 	x = map.start_x
 	y = map.start_y
 	gold = carry.get("gold", 0)
@@ -124,54 +164,142 @@ func setup(seed_value: int, hero: int, level := 1, carry := {}) -> void:
 	gear = carry.get("gear", {}).duplicate()
 	bag = carry.get("bag", []).duplicate()
 	next_item = carry.get("next_item", 1)
+	xp = carry.get("xp", 0)
+	self.level = carry.get("level", 1)
+	ranks = carry.get("ranks", {}).duplicate()
 	_refresh_stats()
 	hp = max_hp
+	teas = max_teas()
+	shop.clear()
+	has_trader = depth > 1 and (depth - 1) % 5 == 0
+	if has_trader:
+		trader_x = map.start_x + 2.4
+		trader_y = map.start_y - 1.6
+		if int(carry.get("shop_depth", 0)) == depth:      # the same province again: the same wares
+			shop = carry.shop.duplicate(true)
+		else:
+			for i in 6:
+				var it := Loot.roll(rng, next_item, cls, depth, 0.12)
+				next_item += 1
+				shop.append(it)
 	_populate()
 
 
 func carry() -> Dictionary:
-	return {"gold": gold, "kills": kills, "gear": gear, "bag": bag, "next_item": next_item}
+	var c := {"gold": gold, "kills": kills, "gear": gear, "bag": bag, "next_item": next_item, "xp": xp, "level": level, "ranks": ranks}
+	if has_trader:
+		c.shop = shop
+		c.shop_depth = depth
+	return c
+
+
+## every fifth province lies in the Void, the others are drawn from the five lands, never the same twice in a row
+static func zone_of(seed_value: int, depth_: int) -> int:
+	if depth_ % 5 == 0:
+		return Map.VOID
+	var z := Map.FOREST
+	var r := Rng.new(seed_value * 31 + 17)
+	for d in range(2, depth_ + 1):
+		var step_ := 1 + r.below(4)
+		if d % 5 != 0:
+			z = (z + step_) % 5
+	return z
+
+
+func rank(id: String) -> int:
+	return int(ranks.get(id, 0))
+
+
+func max_teas() -> int:
+	return 3 + rank("tea")
+
+
+func xp_needed() -> int:
+	return 60 + 45 * (level - 1)
+
+
+func points() -> int:
+	var spent := 0
+	for id: String in ranks:
+		spent += int(ranks[id])
+	return level - 1 - spent
+
+
+func at_trader() -> bool:
+	return has_trader and (x - trader_x) * (x - trader_x) + (y - trader_y) * (y - trader_y) < 12.25
+
+
+func refill_price() -> int:
+	return 15 + 5 * depth
+
+
+func gamble_price() -> int:
+	return 70 + 20 * depth
 
 
 func _populate() -> void:
+	var reach := map.flow(int(map.start_x), int(map.start_y))
 	for room: Array in map.rooms:
 		var kind: int = room[4]
 		if kind == 0:
 			continue
-		var n := 9 + rng.below(6) + depth
+		var n := 9 + rng.below(6) + mini(depth, 10)
 		if kind == 3:
-			n = 10 + depth * 2
+			n = 10 + mini(depth, 8) * 2
+		if zone == Map.BAMBOO:
+			n = n * 4 / 5                    # more rooms in the grove, fewer in each
 		for i in n:
-			var k := CREEPER
-			var r := rng.next()
-			if r > 0.62:
-				k = HUSK
-			if r > 0.84:
-				k = SPITTER
-			_spawn(k, room)
-		if kind == 3 or (kind == 2 and rng.below(2) == 0):
-			_spawn(BRUTE, room)
+			_spawn(_pick(), room, reach)
+		if zone == Map.VOID and kind == 3:
+			_spawn(ECLIPSE, room, reach)
+		elif kind == 3 or (kind == 2 and rng.below(2) == 0):
+			_spawn(BRUTE, room, reach)
 
 
-func _spawn(k: int, room: Array) -> void:
-	for attempt in 30:
+func _pick() -> int:
+	var mix: Array = MIX[zone]
+	var total := 0
+	for k in mix.size():
+		total += _weight(k)
+	var r := rng.below(total)
+	for k in mix.size():
+		r -= _weight(k)
+		if r < 0:
+			return [CREEPER, HUSK, SPITTER, WISP, CRAWLER, MOTHER, STALKER][k]
+	return CREEPER
+
+
+## the stranger creatures arrive province by province
+func _weight(k: int) -> int:
+	if k == 3 and depth < 2 or k == 4 and depth < 3:
+		return 0
+	return int(MIX[zone][k])
+
+
+func _spawn(k: int, room: Array, reach: PackedInt32Array) -> void:
+	for attempt in 40:
 		var px: float = int(room[0]) + rng.span(-float(room[2]), float(room[2]))
 		var py: float = int(room[1]) + rng.span(-float(room[3]), float(room[3]))
-		if not map.fits(px, py, float(KINDS[k][2])):
+		if not map.fits(px, py, minf(0.45, float(KINDS[k][2]))) or reach[int(py) * Map.W + int(px)] < 0:
 			continue
-		var m := Mob.new()
-		m.id = _next_mob
-		_next_mob += 1
-		m.kind = k
-		m.x = px
-		m.y = py
-		m.max_hp = float(KINDS[k][0]) * (1.0 + 0.3 * (depth - 1))
-		m.hp = m.max_hp
-		mobs.append(m)
+		var m := _new_mob(k, px, py)
 		if int(room[4]) == 3:
 			_guard_ids[m.id] = true
 			guards += 1
 		return
+
+
+func _new_mob(k: int, px: float, py: float) -> Mob:
+	var m := Mob.new()
+	m.id = _next_mob
+	_next_mob += 1
+	m.kind = k
+	m.x = px
+	m.y = py
+	m.max_hp = float(KINDS[k][0]) * (1.0 + 0.3 * (depth - 1))
+	m.hp = m.max_hp
+	mobs.append(m)
+	return m
 
 
 # ---------------------------------------------------------------- numbers of the hero
@@ -185,13 +313,13 @@ func stat(p: String) -> int:
 
 func _refresh_stats() -> void:
 	var old := max_hp
-	max_hp = (130.0 if cls == SAMURAI else 100.0) + stat("life")
+	max_hp = (130.0 if cls == SAMURAI else 100.0) + stat("life") + 18.0 * rank("life")
 	if hp > 0.0 and tick > 0:
 		hp = clampf(hp + maxf(0.0, max_hp - old), 1.0, max_hp)
 
 
 func speed() -> float:
-	return (4.6 if cls == SAMURAI else 4.8) * (1.0 + stat("speed") / 100.0)
+	return (4.6 if cls == SAMURAI else 4.8) * (1.0 + stat("speed") / 100.0 + 0.05 * rank("swift"))
 
 
 func power() -> String:
@@ -199,11 +327,11 @@ func power() -> String:
 
 
 func _haste() -> float:
-	return 1.0 / (1.0 + stat("haste") / 100.0)
+	return 1.0 / (1.0 + stat("haste") / 100.0 + 0.08 * rank("haste"))
 
 
 func _damage(base: float) -> float:
-	var d := base * tune_hit * (1.0 + stat("dmg") / 100.0) * rng.span(0.9, 1.1)
+	var d := base * tune_hit * (1.0 + stat("dmg") / 100.0 + 0.08 * rank("damage")) * rng.span(0.9, 1.1)
 	if rng.next() < 0.05 + stat("crit") / 100.0:
 		d *= 2.0
 	return d
@@ -241,6 +369,35 @@ func step(o: Order) -> void:
 
 
 func _items(o: Order) -> void:
+	if o.learn != "":
+		for s: Dictionary in Skills.of(cls):
+			if s.id == o.learn and points() > 0 and rank(s.id) < int(s.max) and Skills.open(cls, ranks, s):
+				ranks[s.id] = rank(s.id) + 1
+				_refresh_stats()
+				events.append(["learn", x, y, 0, 0])
+	if o.forget:
+		ranks.clear()
+		_refresh_stats()
+		hp = minf(hp, max_hp)
+		teas = mini(teas, max_teas())
+	if o.buy > 0 and at_trader():
+		for i in shop.size():
+			if int(shop[i].id) == o.buy and gold >= Loot.price(shop[i]):
+				gold -= Loot.price(shop[i])
+				bag.append(shop[i])
+				shop.remove_at(i)
+				events.append(["gold", x, y, 0, 0])
+				break
+	if o.gamble and at_trader() and gold >= gamble_price():
+		gold -= gamble_price()
+		var piece := Loot.roll(rng, next_item, cls, depth, 0.15)
+		next_item += 1
+		bag.append(piece)
+		events.append(["take", x, y, piece.rank, piece.name])
+	if o.refill and at_trader() and gold >= refill_price() and teas < max_teas():
+		gold -= refill_price()
+		teas = max_teas()
+		events.append(["tea", x, y, 0, 0])
 	if o.equip > 0:
 		for i in bag.size():
 			if int(bag[i].id) == o.equip and int(bag[i].cls) == cls:
@@ -325,6 +482,18 @@ func _hero(o: Order) -> void:
 		mx = 0.0
 		my = 0.0
 
+	if rank("thorns") > 0:
+		thorn_time -= DT
+		if thorn_time <= 0.0:
+			thorn_time = 1.0
+			var struck := false
+			for m in mobs:
+				if not m.dead and _near(m, x, y, 1.7):
+					_hit(m, _damage(5.0 * rank("thorns")), 0.0, 0.0, 0.0)
+					struck = true
+			if struck:
+				events.append(["thorns", x, y, 1.7, 0])
+
 	if o.tea and cd_tea <= 0.0 and teas > 0 and hp < max_hp:
 		teas -= 1
 		cd_tea = 1.0
@@ -376,29 +545,30 @@ func _samurai(o: Order) -> void:
 	if whirl > 0.0:
 		whirl -= DT
 		if int(whirl / DT) % 9 == 0:
-			_sweep(2.3, -1.1, 11.0, 0.15)
-			events.append(["whirl", x, y, 2.3, 0])
+			var wide := 2.3 + 0.35 * rank("whirl_size")
+			_sweep(wide, -1.1, 11.0, 0.15)
+			events.append(["whirl", x, y, wide, 0])
 		return
 	if o.alt and cd_alt <= 0.0:
 		_aim(o, 3.0)
-		parry = 0.35
+		parry = 0.35 + 0.1 * rank("parry")
 		cd_alt = 1.4 * _haste()
 		events.append(["guard", x, y, fx, fy])
 	elif o.skill1 and cd_skill1 <= 0.0:
 		_aim(o, 6.0)
-		_dash(fx, fy, 0.3, 28.0)
-		safe = 0.35
+		_dash(fx, fy, 0.3 + 0.06 * rank("dash"), 28.0 * (1.0 + 0.2 * rank("dash")))
+		safe = 0.35 + 0.06 * rank("dash")
 		cd_skill1 = 4.0 * _haste()
 		events.append(["dash", x, y, fx, fy])
 	elif o.skill2 and cd_skill2 <= 0.0:
-		whirl = 0.9
+		whirl = 0.9 + 0.35 * rank("whirl_time")
 		cd_skill2 = 7.0 * _haste()
 	elif o.attack and cd_attack <= 0.0 and parry <= 0.0:
 		_aim(o, 3.2)
 		combo = combo + 1 if combo_time > 0.0 else 0
 		combo_time = 0.8
 		var third := combo % 3 == 2
-		var reach := 2.5 if third else 2.0
+		var reach := (2.5 if third else 2.0) + 0.25 * rank("reach")
 		_sweep(reach, -0.15 if third else 0.35, 24.0 if third else 14.0, 0.35 if third else 0.12)
 		cd_attack = 0.5 if third else 0.3
 		events.append(["slash3" if third else "slash", x, y, fx, fy])
@@ -425,29 +595,42 @@ func _yumi(o: Order) -> void:
 		var ax := fx
 		var ay := fy
 		_arrow(ax, ay, 12.0, false)
-		_arrow(ax * C14 - ay * S14, ax * S14 + ay * C14, 12.0, false)
-		_arrow(ax * C14 + ay * S14, -ax * S14 + ay * C14, 12.0, false)
+		var lx := ax
+		var ly := ay
+		var rx := ax
+		var ry := ay
+		for i in 1 + rank("volley"):         # pairs further and further out
+			var t1 := lx * C14 - ly * S14
+			ly = lx * S14 + ly * C14
+			lx = t1
+			var t2 := rx * C14 + ry * S14
+			ry = -rx * S14 + ry * C14
+			rx = t2
+			_arrow(lx, ly, 12.0, false)
+			_arrow(rx, ry, 12.0, false)
 		_dash(-ax, -ay, 0.14, 0.0)
 		cd_alt = 3.0 * _haste()
 		drawn = false
 		charge = 0.0
 	elif o.skill1 and cd_skill1 <= 0.0:
 		var t := _spot(o, 9.0)
-		zones.append([t[0], t[1], 2.6, 1.6, 0.25, 13.0])
+		var wide := 2.6 + 0.35 * rank("rain")
+		zones.append([t[0], t[1], wide, 1.6 + 0.4 * rank("rain"), 0.25, 13.0])
 		cd_skill1 = 6.0 * _haste()
-		events.append(["rain", t[0], t[1], 2.6, 0])
+		events.append(["rain", t[0], t[1], wide, 0])
 	elif o.skill2 and cd_skill2 <= 0.0:
 		var t := _spot(o, 8.0)
+		var wide := 2.4 + 0.4 * rank("snare")
 		for m in mobs:
-			if not m.dead and _near(m, t[0], t[1], 2.4):
-				_hit(m, _damage(6.0), 0.0, 0.0, 2.2 if m.kind != BRUTE else 0.8)
+			if not m.dead and _near(m, t[0], t[1], wide):
+				_hit(m, _damage(6.0), 0.0, 0.0, 2.2 + 0.5 * rank("snare"))
 		cd_skill2 = 8.0 * _haste()
-		events.append(["snare", t[0], t[1], 2.4, 0])
+		events.append(["snare", t[0], t[1], wide, 0])
 	# a tap looses a quick arrow, holding draws a piercing one
 	if o.attack and cd_attack <= 0.0:
 		_aim(o, 11.0)
 		drawn = true
-		charge = minf(1.0, charge + DT / 0.6)
+		charge = minf(1.0, charge + DT / (0.6 * (1.0 - 0.15 * rank("draw"))))
 		if charge >= 1.0 and o.ax == 0.0 and o.ay == 0.0:
 			_loose()                     # with auto aim (touch, pad) a full bow shoots by itself
 	elif drawn:
@@ -482,7 +665,7 @@ func _spot(o: Order, reach: float) -> Array:
 
 func _arrow(dx: float, dy: float, base: float, pierce: bool) -> void:
 	var v := 22.0 if pierce else 17.0
-	shots.append([x + dx * 0.5, y + dy * 0.5, dx * v, dy * v, _damage(base), 0.75, true, 4 if pierce else 1, {}, 1 if pierce else 0])
+	shots.append([x + dx * 0.5, y + dy * 0.5, dx * v, dy * v, _damage(base), 0.75, true, (4 if pierce else 1) + rank("pierce"), {}, 1 if pierce else 0])
 
 
 func _dash(dx: float, dy: float, time: float, cut: float) -> void:
@@ -502,7 +685,7 @@ func _walk(dx: float, dy: float) -> void:
 
 
 func _way_to(tx: float, ty: float) -> Array:
-	if map.sees(x, y, tx, ty) and map.fits(tx, ty, R_HERO):
+	if map.walkable(x, y, tx, ty, R_HERO):
 		return [tx, ty]
 	var cell := int(ty) * Map.W + int(tx)
 	if not map.open_at(tx, ty):
@@ -531,8 +714,9 @@ func _hit(m: Mob, amount: float, dx: float, dy: float, stun: float) -> void:
 	m.hp -= amount
 	m.awake = true
 	m.hurt = 0.12
-	m.stun = maxf(m.stun, stun if m.kind != BRUTE else stun * 0.3)
-	var push := 5.0 if m.kind != BRUTE else 1.0
+	var heavy := m.kind == BRUTE or m.kind == MOTHER or m.kind == ECLIPSE
+	m.stun = maxf(m.stun, stun if not heavy else stun * (0.05 if m.kind == ECLIPSE else 0.3))
+	var push := 5.0 if not heavy else (0.0 if m.kind == ECLIPSE else 1.0)
 	m.kx += dx * push
 	m.ky += dy * push
 	events.append(["hit", m.x, m.y, int(amount), m.kind])
@@ -549,12 +733,25 @@ func _die(m: Mob) -> void:
 	var g := int(KINDS[m.kind][7])
 	if m.kind == BRUTE or rng.next() < 0.45:
 		drops.append([m.x, m.y, g + rng.below(g + 1) + depth, null])
-	var chance := 1.0 if m.kind == BRUTE else 0.045
-	if rng.next() < chance:
-		var it := Loot.roll(rng, next_item, cls, depth, 0.25 if m.kind == BRUTE else 0.0)
-		next_item += 1
-		drops.append([m.x + 0.3, m.y, 0, it])
-		events.append(["loot", m.x, m.y, it.rank, 0])
+	var chance := 1.0 if m.kind == BRUTE or m.kind == ECLIPSE else (0.3 if m.kind == MOTHER else 0.045)
+	var pieces := 3 if m.kind == ECLIPSE else 1
+	for i in pieces:
+		if rng.next() < chance:
+			var it := Loot.roll(rng, next_item, cls, depth, 0.3 if m.kind == ECLIPSE else (0.25 if m.kind == BRUTE else 0.0))
+			next_item += 1
+			drops.append([m.x + 0.3 - 0.3 * i, m.y, 0, it])
+			events.append(["loot", m.x, m.y, it.rank, 0])
+	_gain(int(XP[m.kind]))
+	if rank("leech") > 0 and not dead:
+		hp = minf(max_hp, hp + 2.0 * rank("leech"))
+
+
+func _gain(amount: int) -> void:
+	xp += amount
+	while xp >= xp_needed():
+		xp -= xp_needed()
+		level += 1
+		events.append(["level", x, y, level, 0])
 
 
 func _mobs() -> void:
@@ -566,7 +763,7 @@ func _mobs() -> void:
 			if not grid.has(key):
 				grid[key] = []
 			grid[key].append(m)
-	for m in mobs:
+	for m: Mob in mobs.duplicate():
 		if m.dead:
 			continue
 		m.hurt = maxf(0.0, m.hurt - DT)
@@ -589,8 +786,22 @@ func _mobs() -> void:
 			m.wind = 0.0
 			continue
 		m.rest = maxf(0.0, m.rest - DT)
+		if m.leap > 0.0:
+			m.leap -= DT
+			_push(m, m.lx * DT, m.ly * DT)
+			if not m.leapt_hit and _near(m, x, y, R_HERO):
+				m.leapt_hit = true
+				_blow(m, float(k[3]))
+			continue
 		var reach: float = k[4]
-		var in_reach := d <= reach + R_HERO + r * 0.5 if m.kind != SPITTER else d <= reach and map.sees(m.x, m.y, x, y)
+		var far := m.kind == SPITTER or m.kind == MOTHER
+		var in_reach := d <= reach + R_HERO + r * 0.5
+		if far or m.kind == CRAWLER:
+			in_reach = d <= reach and map.sees(m.x, m.y, x, y)
+		if m.kind == STALKER and m.turn == 0 and d > 2.5 and d < 10.0:
+			in_reach = true                  # it does not need to walk there
+		if m.kind == MOTHER and m.born >= 10:
+			in_reach = false
 		if m.wind > 0.0:
 			m.wind -= DT
 			if m.wind <= 0.0:
@@ -602,11 +813,11 @@ func _mobs() -> void:
 			var want := 0.0
 			var vx := 0.0
 			var vy := 0.0
-			if m.kind == SPITTER and in_reach and d < 4.0:
+			if far and in_reach and d < 4.0:
 				vx = -dx
 				vy = -dy
 				want = 1.0
-			elif not (in_reach if m.kind == SPITTER else d <= reach + R_HERO + r * 0.5 - 0.1):
+			elif not (in_reach if far else d <= (0.9 if m.kind == CRAWLER else reach) + R_HERO + r * 0.5 - 0.1):
 				want = 1.0
 				if map.sees(m.x, m.y, x, y):
 					vx = dx
@@ -648,9 +859,82 @@ func _push(m: Mob, dx: float, dy: float) -> void:
 		m.y += dy
 
 
+## a blow that reaches the hero, unless blocked
+func _blow(m: Mob, base: float) -> void:
+	if parry > 0.0:
+		m.stun = 1.6 if m.kind != BRUTE and m.kind != ECLIPSE else 0.5
+		m.leap = 0.0
+		events.append(["parry", x, y, 0, 0])
+		_hit(m, _damage(18.0), 0.0, 0.0, m.stun)
+		return
+	_hurt(base * (1.0 + 0.2 * (depth - 1)))
+	if rank("thorns") > 0 and not m.dead:
+		_hit(m, _damage(8.0 * rank("thorns")), 0.0, 0.0, 0.1)
+
+
 func _strike(m: Mob, d: float, dx: float, dy: float) -> void:
 	var k: Array = KINDS[m.kind]
 	var amount := float(k[3]) * (1.0 + 0.2 * (depth - 1))
+	if m.kind == WISP:
+		events.append(["pop", m.x, m.y, 1.7, 0])
+		if d <= 1.7:
+			_blow(m, float(k[3]))
+		if not m.dead:
+			_die(m)
+		return
+	if m.kind == CRAWLER:
+		m.leap = 0.32
+		m.lx = dx * minf(14.0, d / 0.28)
+		m.ly = dy * minf(14.0, d / 0.28)
+		m.leapt_hit = false
+		events.append(["leap", m.x, m.y, 0, 0])
+		return
+	if m.kind == MOTHER:
+		for i in 3:
+			var o: Array = RING[(i * 4 + m.born) % 12]
+			var px := m.x + float(o[0]) * 1.1
+			var py := m.y + float(o[1]) * 1.1
+			if map.fits(px, py, 0.34):
+				var child := _new_mob(CREEPER, px, py)
+				child.awake = true
+				m.born += 1
+		events.append(["birth", m.x, m.y, 1.4, 0])
+		return
+	if m.kind == STALKER and m.turn == 0 and d > 2.5:
+		var px := x - fx * 1.2
+		var py := y - fy * 1.2
+		if map.fits(px, py, 0.4):
+			events.append(["blink", m.x, m.y, 0, 0])
+			m.x = px
+			m.y = py
+			events.append(["blink", px, py, 0, 0])
+			m.turn = 1
+			m.rest = 0.05                    # and strikes at once
+		return
+	if m.kind == STALKER:
+		m.turn = 0
+	if m.kind == ECLIPSE:
+		m.turn += 1
+		if m.turn % 3 == 0:
+			for i in 12:
+				var o: Array = RING[i]
+				shots.append([m.x, m.y, float(o[0]) * 6.0, float(o[1]) * 6.0, amount * 0.5, 2.2, false, 1, {}, 2])
+			events.append(["spit", m.x, m.y, 0, 0])
+			return
+		if m.turn % 5 == 0:
+			for i in 4:
+				var o: Array = RING[i * 3]
+				var px := m.x + float(o[0]) * 2.0
+				var py := m.y + float(o[1]) * 2.0
+				if map.fits(px, py, 0.3):
+					var child := _new_mob(WISP, px, py)
+					child.awake = true
+			events.append(["birth", m.x, m.y, 2.4, 0])
+			return
+		events.append(["slam", m.x, m.y, 3.2, 0])
+		if d <= float(k[4]) + R_HERO + float(k[2]):
+			_blow(m, float(k[3]))
+		return
 	if m.kind == SPITTER:
 		shots.append([m.x, m.y, dx * 7.0, dy * 7.0, amount, 1.6, false, 1, {}, 2])
 		events.append(["spit", m.x, m.y, 0, 0])
@@ -659,12 +943,7 @@ func _strike(m: Mob, d: float, dx: float, dy: float) -> void:
 		return
 	if m.kind == BRUTE:
 		events.append(["slam", m.x, m.y, 2.0, 0])
-	if parry > 0.0:
-		m.stun = 1.6 if m.kind != BRUTE else 0.9
-		events.append(["parry", x, y, 0, 0])
-		_hit(m, _damage(18.0), -dx, -dy, m.stun)
-		return
-	_hurt(amount)
+	_blow(m, float(k[3]))
 
 
 func _hurt(amount: float) -> void:
@@ -765,7 +1044,7 @@ func _lantern_step() -> void:
 		lantern = minf(1.0, lantern + DT / 1.5)
 		if lantern >= 1.0:
 			lit = true
-			teas = mini(3, teas + 1)
+			teas = mini(max_teas(), teas + 1)
 			events.append(["lit", map.end_x, map.end_y, 0, 0])
 	else:
 		lantern = maxf(0.0, lantern - DT)
@@ -773,7 +1052,7 @@ func _lantern_step() -> void:
 
 func state_hash() -> int:
 	var h := 2166136261
-	var values := [tick, int(x * 1000.0), int(y * 1000.0), int(hp * 10.0), gold, kills, rng.a, mobs.size(), shots.size(), drops.size(), bag.size()]
+	var values := [tick, int(x * 1000.0), int(y * 1000.0), int(hp * 10.0), gold, kills, rng.a, mobs.size(), shots.size(), drops.size(), bag.size(), xp, level, zone]
 	for m in mobs:
 		values.append(int(m.x * 1000.0))
 		values.append(int(m.y * 1000.0))

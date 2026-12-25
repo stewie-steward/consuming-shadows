@@ -1,7 +1,7 @@
 extends RefCounted
 ## Title, colours and small helpers of the picture.
 const TITLE := "Consuming Shadows"       ## the only place for the name of the game
-const VERSION := "0.1"
+const VERSION := "0.2"
 
 const BG0 := Color("0c3a44")
 const BG1 := Color("06222a")

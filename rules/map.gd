@@ -6,6 +6,13 @@ const W := 96
 const H := 64
 const WALL := 0
 const FLOOR := 1
+const FOREST := 0
+const BAMBOO := 1
+const SNOW := 2
+const VILLAGE := 3
+const MARSH := 4
+const VOID := 5
+const ZONE_NAMES: Array[String] = ["Autumn forest", "Bamboo grove", "Snow pass", "Burnt village", "Black marsh", "The Void"]
 
 var cells := PackedByteArray()
 var rooms: Array = []                    ## [cx, cy, rx, ry, kind]  kind: 0 start, 1 fight, 2 side, 3 lantern
@@ -13,28 +20,50 @@ var start_x := 0.0
 var start_y := 0.0
 var end_x := 0.0
 var end_y := 0.0
+var zone := 0
+var blocks: Array = []                   ## [x, y, w, h]: things that stand inside a room
+var _wide := 1                           ## half width of the corridors
 
 
-func build(rng: Rng) -> void:
+## per zone: step between rooms (from, spread), room radius x (from, spread), y (from, spread), corridor half width, things in a room
+const SHAPE := [
+	[14, 5, 5, 4, 4, 4, 1, 0],
+	[11, 3, 3, 3, 3, 3, 0, 0],
+	[18, 3, 7, 3, 6, 3, 2, 5],
+	[15, 4, 6, 3, 5, 3, 1, 3],
+	[16, 4, 4, 3, 4, 3, 0, 2],
+	[17, 3, 7, 2, 7, 2, 1, 4],
+]
+
+
+func build(rng: Rng, in_zone := FOREST) -> void:
+	zone = in_zone
 	cells.resize(W * H)
 	cells.fill(WALL)
 	rooms.clear()
+	blocks.clear()
+	var shape: Array = SHAPE[zone]
+	_wide = shape[6]
 	var x := 10
 	var y := 14 + rng.below(H - 28)
 	_room(x, y, 6, 5, 0)
-	var n := 0
-	while x < W - 24:
-		var nx := x + 14 + rng.below(5)
+	while x < W - 26:
+		var nx: int = x + int(shape[0]) + rng.below(shape[1])
 		var ny := clampi(y - 16 + rng.below(33), 10, H - 11)
-		_corridor(x, y, nx, ny, rng.below(2) == 0)
+		if zone == BAMBOO:                  # the path through the grove bends on the way
+			var bx := (x + nx) / 2
+			var by := clampi(y - 12 + rng.below(25), 6, H - 7)
+			_corridor(x, y, bx, by, rng.below(2) == 0)
+			_corridor(bx, by, nx, ny, rng.below(2) == 0)
+		else:
+			_corridor(x, y, nx, ny, rng.below(2) == 0)
 		x = nx
 		y = ny
-		_room(x, y, 5 + rng.below(4), 4 + rng.below(4), 1)
-		n += 1
+		_room(x, y, int(shape[2]) + rng.below(shape[3]), int(shape[4]) + rng.below(shape[5]), 1)
 	var lx := W - 10
 	var ly := 14 + rng.below(H - 28)
 	_corridor(x, y, lx, ly, true)
-	_room(lx, ly, 7, 7, 3)
+	_room(lx, ly, 9 if zone == VOID else 7, 9 if zone == VOID else 7, 3)
 	# two side branches off rooms in the middle
 	var main_count := rooms.size()
 	for b in 2:
@@ -46,11 +75,38 @@ func build(rng: Rng) -> void:
 		var sy := clampi(int(from[1]) + (-18 if up else 18), 7, H - 8)
 		_corridor(int(from[0]), int(from[1]), sx, sy, false)
 		_room(sx, sy, 5, 4, 2)
+	# rocks, ruins and pillars, never on the middle lines where the paths run
+	for room: Array in rooms:
+		if int(room[4]) != 1:
+			continue
+		for i in int(shape[7]):
+			var bw := 3 if zone == VILLAGE else 2
+			var ox := 2 + rng.below(maxi(1, int(room[2]) - 3))
+			var oy := 2 + rng.below(maxi(1, int(room[3]) - 3))
+			var px := int(room[0]) + (ox if rng.below(2) == 0 else -ox - bw + 1)
+			var py := int(room[1]) + (oy if rng.below(2) == 0 else -oy - 1)
+			_block(px, py, bw, 2)
 	var s: Array = rooms[0]
 	start_x = int(s[0]) + 0.5
 	start_y = int(s[1]) + 0.5
 	end_x = lx + 0.5
 	end_y = ly + 0.5
+
+
+## only inside open ground with a free ring around it, so it can never close a way
+func _block(x: int, y: int, w: int, h: int) -> void:
+	for j in range(y - 2, y + h + 2):
+		for i in range(x - 2, x + w + 2):
+			if not open_cell(i, j):
+				return
+	for room: Array in rooms:
+		if absi(x - int(room[0])) < 2 or absi(y - int(room[1])) < 2:
+			if absi(x - int(room[0])) <= int(room[2]) and absi(y - int(room[1])) <= int(room[3]):
+				return
+	for j in range(y, y + h):
+		for i in range(x, x + w):
+			cells[j * W + i] = WALL
+	blocks.append([x, y, w, h])
 
 
 func _room(cx: int, cy: int, rx: int, ry: int, kind: int) -> void:
@@ -59,7 +115,12 @@ func _room(cx: int, cy: int, rx: int, ry: int, kind: int) -> void:
 		for x in range(cx - rx, cx + rx + 1):
 			var dx := float(x - cx) / float(rx)
 			var dy := float(y - cy) / float(ry)
-			if dx * dx * dx * dx + dy * dy * dy * dy <= 1.15:      # rounded corners
+			var inside := true
+			if zone == MARSH or zone == VOID:                    # round islands and arenas
+				inside = dx * dx + dy * dy <= 1.15
+			elif zone != VILLAGE:                                # rounded corners; the village is square
+				inside = dx * dx * dx * dx + dy * dy * dy * dy <= 1.15
+			if inside:
 				_dig(x, y)
 
 
@@ -73,8 +134,8 @@ func _corridor(ax: int, ay: int, bx: int, by: int, x_first: bool) -> void:
 
 
 func _line(ax: int, ay: int, bx: int, by: int) -> void:
-	for y in range(mini(ay, by) - 1, maxi(ay, by) + 3):
-		for x in range(mini(ax, bx) - 1, maxi(ax, bx) + 3):
+	for y in range(mini(ay, by) - _wide, maxi(ay, by) + _wide + 2):
+		for x in range(mini(ax, bx) - _wide, maxi(ax, bx) + _wide + 2):
 			_dig(x, y)
 
 
@@ -94,6 +155,18 @@ func open_at(x: float, y: float) -> bool:
 ## a body of radius r fits at this place
 func fits(x: float, y: float, r: float) -> bool:
 	return open_at(x - r, y - r) and open_at(x + r, y - r) and open_at(x - r, y + r) and open_at(x + r, y + r)
+
+
+## a straight line that something this wide can walk without catching on a corner
+func walkable(ax: float, ay: float, bx: float, by: float, r: float) -> bool:
+	var dx := bx - ax
+	var dy := by - ay
+	var n := int(sqrt(dx * dx + dy * dy) * 4.0) + 1
+	for i in range(1, n + 1):
+		var t := float(i) / float(n)
+		if not fits(ax + dx * t, ay + dy * t, r):
+			return false
+	return true
 
 
 ## a straight line without a wall in it

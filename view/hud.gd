@@ -53,6 +53,8 @@ func event(e: Array) -> void:
 			say("Found: %s" % e[4], Look.RANK_COLORS[int(e[3])])
 		"parry":
 			_numbers.append([e[1], e[2], "PARRY", 0.0, Look.ACCENT, 40])
+		"level":
+			say("Level %d  -  a skill point is yours" % int(e[3]), Look.GOLD)
 		"lit":
 			say("The lantern burns. The colour is back.", Look.GOLD)
 
@@ -106,6 +108,11 @@ func _draw() -> void:
 
 	_bar(Rect2(30, 26, 460, 40), sim.hp / sim.max_hp, Color("d8404a"))
 	Look.text(self, Vector2(260, 56), "%d / %d" % [ceili(sim.hp), int(sim.max_hp)], 28, Look.TEXT, 1)
+	draw_rect(Rect2(36, 70, 448, 7), Color(Look.BG2, 0.8))
+	draw_rect(Rect2(36, 70, 448.0 * clampf(float(sim.xp) / sim.xp_needed(), 0.0, 1.0), 7), Look.GOLD)
+	Look.text(self, Vector2(505, 56), "LV %d" % sim.level, 30, Look.GOLD)
+	if sim.points() > 0 and not touch:
+		Look.text(self, Vector2(505, 92), "T: %d to spend" % sim.points(), 24, Look.OK)
 	Look.text(self, Vector2(30, 108), "GOLD %d" % sim.gold, 32, Look.GOLD)
 	Look.text(self, Vector2(230, 108), "TEA %d" % sim.teas, 32, Look.OK)
 	if not sim.bag.is_empty():
@@ -114,7 +121,7 @@ func _draw() -> void:
 	var goal := "Cut down the guards at the lantern: %d left" % sim.guards
 	if sim.guards <= 0:
 		goal = "Stand by the lantern"
-	Look.text(self, Vector2(960, 46), "PROVINCE %d" % sim.depth, 30, Look.ACCENT, 1)
+	Look.text(self, Vector2(960, 46), "PROVINCE %d  -  %s" % [sim.depth, Map.ZONE_NAMES[sim.zone]], 30, Look.VOID if sim.zone == Map.VOID else Look.ACCENT, 1)
 	Look.text(self, Vector2(960, 84), goal, 28, Look.TEXT, 1)
 	if sim.lantern > 0.0 and not sim.lit:
 		_bar(Rect2(810, 100, 300, 24), sim.lantern, Look.GOLD)
@@ -128,6 +135,14 @@ func _draw() -> void:
 	var s := mr.size.x / Map.W
 	draw_circle(mr.position + Vector2(sim.map.end_x, sim.map.end_y) * s, 6.0, Look.GOLD)
 	draw_circle(mr.position + Vector2(sim.x, sim.y) * s, 5.0, Look.DANGER)
+	if sim.has_trader:
+		draw_circle(mr.position + Vector2(sim.trader_x, sim.trader_y) * s, 4.0, Look.OK)
+	if sim.at_trader() and not touch:
+		Look.text(self, Vector2(960, 900), "E: trade", 34, Look.OK, 1)
+	for m in sim.mobs:
+		if m.kind == Sim.ECLIPSE and m.awake and not m.dead:
+			_bar(Rect2(660, 130, 600, 30), m.hp / m.max_hp, Color("9a4ae0"))
+			Look.text(self, Vector2(960, 190), "THE ECLIPSE", 26, Look.VOID, 1)
 
 	if not touch:
 		var names := ["Block", "Dash", "Whirl"] if sim.cls == Sim.SAMURAI else ["Volley", "Rain", "Snare"]
@@ -144,7 +159,7 @@ func _draw() -> void:
 		Look.text(self, Vector2(960, 190 + i * 42), m[0], 32, Color(m[2], clampf(4.0 - float(m[1]), 0.0, 1.0)), 1)
 
 	if _age < 14.0 and sim.depth == 1:
-		var line := "Left thumb: walk.   ATTACK: hold it. The game aims for you." if touch else "WASD or click to walk.   Click an enemy (or hold Shift) to attack.   I: bag"
+		var line := "Left thumb: walk.   ATTACK: hold it. The game aims for you." if touch else "WASD or click to walk.   Click an enemy (or hold Shift) to attack.   I: bag   T: skills"
 		Look.text(self, Vector2(960, 330 if touch else 950), line, 30, Color(Look.TEXT, clampf(14.0 - _age, 0.0, 1.0)), 1)
 	if show_fps:
 		Look.text(self, Vector2(1890, 46), "%d fps   step %.2f ms   foes %d" % [Engine.get_frames_per_second(), step_ms, sim.mobs.size()], 24, Look.OK, 2)

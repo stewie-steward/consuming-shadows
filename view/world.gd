@@ -4,8 +4,26 @@ const Sim := preload("res://rules/sim.gd")
 const Map := preload("res://rules/map.gd")
 const Look := preload("res://view/look.gd")
 const MAX_MOBS := 400
-const BODY_SCALE := [0.34, 0.45, 0.42, 0.85]
-const BODY_TALL := [0.75, 1.55, 1.25, 1.9]
+const BODY_SCALE := [0.34, 0.45, 0.42, 0.85, 0.28, 0.4, 0.8, 0.36, 1.2]
+const BODY_TALL := [0.75, 1.55, 1.25, 1.9, 0.6, 0.6, 1.8, 1.8, 3.0]
+const TARS := [Color("07050d"), Color("07050d"), Color("0b0718"), Color("0d0408"), Color("1a1040"), Color("100a10"), Color("170a26"), Color("05060c"), Color("020104")]
+## floor (three patches) and wall (two) for every zone
+const ZONE_FLOOR := [
+	[Color("6f7f3c"), Color("8a6a45"), Color("7b7a6c")],
+	[Color("5f8a45"), Color("6f7f3c"), Color("8a8a6a")],
+	[Color("d8e2ee"), Color("c4d0e0"), Color("9aa2b0")],
+	[Color("6a625c"), Color("7d5b42"), Color("58544f")],
+	[Color("3f5a48"), Color("4a4430"), Color("2f4a4a")],
+	[Color("2a2140"), Color("1c1830"), Color("382a58")],
+]
+const ZONE_WALL := [
+	[Color("2f6b45"), Color("8a3b28")],
+	[Color("4f8a3a"), Color("2f6b45")],
+	[Color("8fa6b8"), Color("c8d6e6")],
+	[Color("3a2a24"), Color("5a3a28")],
+	[Color("2a4a34"), Color("22342c")],
+	[Color("3a1c70"), Color("140c28")],
+]
 
 var sim: Sim
 var camera := Camera3D.new()
@@ -23,6 +41,7 @@ var _spit: MultiMeshInstance3D
 var _gold: MultiMeshInstance3D
 var _beams: MultiMeshInstance3D
 var _lantern := Node3D.new()
+var _trader := Node3D.new()
 var _lantern_core: StandardMaterial3D
 var _lantern_light := OmniLight3D.new()
 var _fx: Array = []                      ## [node, material, age, life, grow]
@@ -65,8 +84,8 @@ func _ready() -> void:
 	ball.radial_segments = 10
 	ball.rings = 6
 	var tar := _blob()
-	for k in 4:
-		var m := _mat(Color("07050d"))
+	for k in Sim.KIND_COUNT:
+		var m := _mat(TARS[k])
 		m.emission_enabled = true
 		m.emission = Color("2a1050")
 		m.emission_energy_multiplier = 0.55
@@ -85,6 +104,8 @@ func _ready() -> void:
 	_gold = _multi(coin, _glow(Look.GOLD), 200, false)
 	_beams = _multi(_box(0.14, 1.8, 0.14), _glow(Color.WHITE), 60, true)
 	_build_lantern()
+	_build_trader()
+	add_child(_trader)
 
 
 func _mat(c: Color) -> StandardMaterial3D:
@@ -168,6 +189,21 @@ func _build_lantern() -> void:
 	add_child(_lantern)
 
 
+func _build_trader() -> void:
+	var coat := CylinderMesh.new()
+	coat.top_radius = 0.25
+	coat.bottom_radius = 0.45
+	coat.height = 1.0
+	_part(_trader, coat, _mat(Color("8a6a3a")), Vector3(0, 0.6, 0))
+	var hat := CylinderMesh.new()
+	hat.top_radius = 0.02
+	hat.bottom_radius = 0.6
+	hat.height = 0.35
+	_part(_trader, hat, _mat(Color("d8b060")), Vector3(0, 1.45, 0))
+	_part(_trader, _box(0.7, 0.8, 0.4), _mat(Color("5a4030")), Vector3(0, 0.9, -0.45))
+	_part(_trader, _box(0.22, 0.3, 0.22), _glow(Look.GOLD), Vector3(0.55, 0.8, 0.15))
+
+
 func _build_hero() -> void:
 	for c in _hero.get_children():
 		_hero.remove_child(c)
@@ -220,6 +256,8 @@ func start(s: Sim) -> void:
 	_build_hero()
 	_build_level()
 	_lantern.position = Vector3(s.map.end_x, 0, s.map.end_y - 0.9)
+	_trader.visible = s.has_trader
+	_trader.position = Vector3(s.trader_x, 0, s.trader_y)
 	update(0.0)
 
 
@@ -252,7 +290,7 @@ func _build_level() -> void:
 		var n := _noise(c.x, c.y)
 		_floor.multimesh.set_instance_transform(i, Transform3D(Basis(), Vector3(c.x + 0.5, -0.1 - n * 0.05, c.y + 0.5)))
 		var patch := _noise(c.x / 7, c.y / 7)
-		var col := Color("6f7f3c") if patch < 0.45 else (Color("8a6a45") if patch < 0.75 else Color("7b7a6c"))
+		var col: Color = ZONE_FLOOR[sim.zone][0 if patch < 0.45 else (1 if patch < 0.75 else 2)]
 		_floor_colors.append(col.darkened(n * 0.22))
 	for i in walls.size():
 		var c := walls[i]
@@ -263,7 +301,7 @@ func _build_level() -> void:
 			front = front or sim.map.open_cell(c.x + ox, c.y - 1) or sim.map.open_cell(c.x + ox, c.y - 2)
 		var h := 0.3 + n * 0.3 if front else 0.9 + n * 1.3
 		_walls.multimesh.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(1, h, 1)), Vector3(c.x + 0.5, h * 0.5 - 0.1, c.y + 0.5)))
-		var col := Color("2f6b45") if _noise(c.x / 5, c.y / 5) < 0.55 else Color("8a3b28")
+		var col: Color = ZONE_WALL[sim.zone][0 if _noise(c.x / 5, c.y / 5) < 0.55 else 1]
 		_wall_colors.append(col.darkened(n * 0.35))
 	_paint()
 
@@ -324,7 +362,7 @@ func update(dt: float) -> void:
 
 
 func _draw_mobs() -> void:
-	var counts := [0, 0, 0, 0]
+	var counts := [0, 0, 0, 0, 0, 0, 0, 0, 0]
 	var n := 0
 	for m in sim.mobs:
 		var k := m.kind
@@ -347,7 +385,7 @@ func _draw_mobs() -> void:
 		var basis := Basis(Vector3.UP, turn) * Basis().scaled(Vector3(sx, sy, sx * (1.25 if k == Sim.CREEPER else 1.0)))
 		_bodies[k].multimesh.set_instance_transform(i, Transform3D(basis, Vector3(m.x, sy * 0.92, m.y)))
 		var front := Vector3(sin(turn), 0, cos(turn)) * sx * 0.95
-		var er := 0.11 if k != Sim.BRUTE else 0.24
+		var er := 0.24 if k == Sim.BRUTE or k == Sim.MOTHER else (0.34 if k == Sim.ECLIPSE else 0.11)
 		var col := Look.VOID
 		if m.wind > 0.0:
 			col = Color("ff4a4a")
@@ -357,7 +395,7 @@ func _draw_mobs() -> void:
 		_embers.multimesh.set_instance_transform(n, Transform3D(Basis().scaled(Vector3.ONE * er), Vector3(m.x, sy * 1.25, m.y) + front))
 		_embers.multimesh.set_instance_color(n, col)
 		n += 1
-	for k in 4:
+	for k in Sim.KIND_COUNT:
 		_bodies[k].multimesh.visible_instance_count = counts[k]
 	_embers.multimesh.visible_instance_count = n
 
@@ -449,6 +487,16 @@ func event(e: Array) -> void:
 			_fx_mesh(_arc(0.4, float(e[3]), PI), Color(0.45, 1.0, 0.75, 0.45), Vector3(e[1], 0.12, e[2]), 0.7, 0.05)
 		"slam":
 			_fx_mesh(_arc(1.0, 2.0, PI), Color(0.66, 0.38, 1.0, 0.6), Vector3(e[1], 0.15, e[2]), 0.35, 0.4)
+		"pop":
+			_fx_mesh(_arc(0.3, float(e[3]), PI), Color(0.75, 0.4, 1.0, 0.35 if calm else 0.75), Vector3(e[1], 0.2, e[2]), 0.3, 0.5)
+		"birth":
+			_fx_mesh(_arc(0.3, float(e[3]), PI), Color(0.45, 0.15, 0.7, 0.7), Vector3(e[1], 0.15, e[2]), 0.5, 0.4)
+		"blink":
+			_fx_mesh(_arc(0.1, 0.9, PI), Color(0.8, 0.7, 1.0, 0.7), Vector3(e[1], 0.2, e[2]), 0.3, 0.8)
+		"thorns":
+			_fx_mesh(_arc(float(e[3]) - 0.25, float(e[3]), PI), Color(0.45, 1.0, 0.6, 0.55), Vector3(e[1], 0.12, e[2]), 0.3, 0.1)
+		"level":
+			_fx_mesh(_arc(0.7, 1.1, PI), Color(1.0, 0.85, 0.4, 0.8), Vector3(e[1], 0.2, e[2]), 0.9, 2.0)
 		"die":
 			for i in 6:
 				var o := Vector3(sin(i * 1.9) * 0.4, 0.2 + i * 0.12, cos(i * 1.9) * 0.4)

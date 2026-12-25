@@ -1,11 +1,18 @@
 extends RefCounted
 ## A simple player for the tests: fights what it sees, else walks to the next guard, then to the lantern.
 const Sim := preload("res://rules/sim.gd")
+const Skills := preload("res://rules/skills.gd")
 
 
 func order(sim: Sim) -> Sim.Order:
 	var o := Sim.Order.new()
 	o.best = sim.tick % 600 == 599
+	if sim.points() > 0:
+		var low := 99
+		for s: Dictionary in Skills.of(sim.cls):
+			if sim.rank(s.id) < mini(low, int(s.max)) and Skills.open(sim.cls, sim.ranks, s):
+				low = sim.rank(s.id)
+				o.learn = s.id
 	o.tea = sim.hp < sim.max_hp * 0.4
 	var m := sim.nearest(9.0 if sim.cls == Sim.YUMI else 5.0)
 	if m != null:

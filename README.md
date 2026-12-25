@@ -8,7 +8,10 @@ This is an early test version. Two themes in Settings: Samurai (painted) and Ret
 
 ## Rules
 - Pick the samurai (katana) or the archer (long bow).
-- Every province is laid out new. Find the lantern, cut down its guards and stand beside it: it lights again and the colour returns.
+- Every province is laid out new in one of five lands: autumn forest, bamboo grove, snow pass, burnt village, black marsh. Every fifth is the Void, with its own creatures and the Eclipse at its lantern.
+- Kills give experience. Each level is a point for the skill tree: longer whirlwind, magic thorns, bigger volley and more.
+- A trader waits at the start of the province after each Void. He sells gear, unseen pieces and tea for gold.
+- Find the lantern, cut down its guards and stand beside it: it lights again and the colour returns.
 - The Unlit leave gold and gear. Gear in four ranks changes your damage, life, speed, critical hits and skills; two named weapons change how a skill works.
 - A creature that swells and glows red is about to strike.
 - If you fall you try the province again. You lose a fifth of your gold and keep your gear.
@@ -25,6 +28,8 @@ This is an early test version. Two themes in Settings: Samurai (painted) and Ret
 | Dodge | Space | DODGE | B |
 | Tea (healing) | Q | TEA | cross up |
 | Bag | I | BAG | Back |
+| Skills | T | SKILLS | cross left |
+| Trade (near the trader) | E | TRADE | cross down |
 | Pause | Esc or P | pause button | Start |
 
 F1: tuning sliders. F3: pictures a second.

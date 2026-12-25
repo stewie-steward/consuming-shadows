@@ -76,6 +76,8 @@ func _run() -> void:
 		await _input_test()
 	elif mode == "crowd":
 		await _crowd()
+	elif mode == "zones":
+		await _zones()
 	else:
 		await _demo()
 	print("ROBOT OK" if _bad == 0 else "ROBOT FAIL %d" % _bad)
@@ -160,6 +162,61 @@ func _input_test() -> void:
 		_check(app.page == "pause", "pause by touch")
 		app.show_main()
 		await _wait(0.2)
+
+
+## one picture of every zone with its creatures, then the trader and the skill tree
+func _zones() -> void:
+	for z in 6:
+		var depth := 5 if z == 5 else 1
+		var found := false
+		for seed_ in range(1, 400):
+			for d in ([5] if z == 5 else [1, 2, 3, 4]):
+				if Sim.zone_of(seed_, d) == z:
+					app._seed = seed_
+					depth = d
+					found = true
+					break
+			if found:
+				break
+		app._level(0, depth, {})
+		var sim: Sim = app.sim
+		var n := 0
+		var kinds := {}
+		for m in sim.mobs:
+			if n >= 8 or kinds.has(m.kind) and n >= 5:
+				continue
+			kinds[m.kind] = true
+			var a := n * TAU / 8.0 + 0.4
+			var x := sim.x + cos(a) * (3.4 + (n % 2))
+			var y := sim.y + sin(a) * (2.8 + (n % 2))
+			if not sim.map.fits(x, y, 0.3):
+				continue
+			m.x = x
+			m.y = y
+			m.stun = 60.0
+			n += 1
+		if z == 5:                      # show the lord of the Void too
+			for m in sim.mobs:
+				if m.kind == Sim.ECLIPSE:
+					m.x = sim.x + 1.0
+					m.y = sim.y - 4.0
+					m.stun = 60.0
+					m.awake = true
+		await _wait(0.7)
+		await _shot("zone%d" % z)
+	app.fixed_seed = 12
+	app._seed = 12
+	app._level(0, 6, {"gold": 900, "level": 9, "ranks": {"damage": 2, "life": 1, "thorns": 2}})
+	await _wait(0.3)
+	app.show_shop()
+	await _wait(0.3)
+	await _shot("shop")
+	app.show_skills()
+	await _wait(0.3)
+	await _shot("skills")
+	app._close()
+	await _wait(0.6)
+	await _shot("trader")
 
 
 ## pictures of a crowd around the hero, to judge the look

@@ -22,15 +22,15 @@ static func _play(seed_value: int, cls: int, steps: int, mercy: bool) -> Sim:
 
 static func run(matches: int) -> bool:
 	var ok := true
-	for s in 200:
+	for s in 600:
 		var map := Map.new()
-		map.build(Rng.new(s * 7919 + 1))
+		map.build(Rng.new(s * 7919 + 1), s % 6)
 		var flow := map.flow(int(map.start_x), int(map.start_y))
 		for room: Array in map.rooms:
 			if flow[int(room[1]) * Map.W + int(room[0])] < 0:
 				print("FAIL map %d: a room cannot be reached" % s)
 				ok = false
-	print("SELFTEST maps 200 checked")
+	print("SELFTEST maps 600 checked, 100 of every zone")
 	for cls in 2:
 		var a := _play(11, cls, 3600, false)
 		var b := _play(11, cls, 3600, false)
@@ -56,5 +56,31 @@ static func run(matches: int) -> bool:
 		if won == 0:
 			print("FAIL hero %d never wins" % cls)
 			ok = false
+	# ten provinces in a row: skills, the trader and both Void provinces
+	for cls in 2:
+		var carry := {}
+		var line: Array[String] = []
+		for depth in range(1, 11):
+			var sim := Sim.new()
+			sim.setup(4242, cls, depth, carry)
+			sim.tune_hurt = 0.4
+			var bot := Bot.new()
+			if not sim.shop.is_empty():
+				var o := Sim.Order.new()
+				o.buy = sim.shop[0].id
+				o.gamble = true
+				sim.step(o)
+			for i in 36000:
+				if sim.lit or sim.dead:
+					break
+				sim.step(bot.order(sim))
+			line.append("%d %s %s lv%d" % [depth, Map.ZONE_NAMES[sim.zone], "won" if sim.lit else ("died" if sim.dead else "stuck"), sim.level])
+			if not sim.lit and matches > 4:
+				print("note: hero %d did not finish province %d" % [cls, depth])
+			carry = sim.carry().duplicate(true)
+			carry.erase("shop")
+		print("SELFTEST run hero %d: %s" % [cls, ", ".join(line)])
+		if not line[4].contains("won"):
+			print("note: hero %d did not clear the Void in the test run" % cls)
 	print("SELFTEST OK" if ok else "SELFTEST FAILED")
 	return ok

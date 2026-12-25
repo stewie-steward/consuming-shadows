@@ -55,6 +55,10 @@ static func value(it: Dictionary) -> int:
 	return 5 + int(it.rank) * 20 + score(it) / 3
 
 
+static func price(it: Dictionary) -> int:
+	return value(it) * 4
+
+
 static func describe(it: Dictionary) -> String:
 	var parts: Array[String] = []
 	for p in PROPS:

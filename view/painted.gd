@@ -1,8 +1,28 @@
 extends "res://view/world.gd"
 ## The painted theme: cut-out figures and scenery on painted ground, in the light of the hero's lantern.
 ## It only swaps what is shown; everything about the game stays in the rules.
-const NAMES := ["creeper", "husk", "spitter", "brute"]
-const TALL := [1.25, 2.3, 1.75, 3.4]     ## metres
+const NAMES := ["creeper", "husk", "spitter", "brute", "wisp", "crawler", "mother", "stalker", "eclipse"]
+const TALL := [1.25, 2.3, 1.75, 3.4, 1.1, 1.3, 3.2, 2.6, 4.8]     ## metres
+## ground of every zone: two kinds under open sky and the path, as [picture, light, calming]
+const GROUNDS := [
+	[["grass", 1.6, 0.4], ["earth", 1.2, 0.15], ["path", 1.15, 0.0]],
+	[["earth", 1.15, 0.2], ["grass", 1.5, 0.4], ["path", 1.1, 0.0]],
+	[["snow", 0.42, 0.35], ["snow", 0.34, 0.6], ["path", 1.05, 0.0]],
+	[["ash", 0.8, 0.3], ["earth", 0.9, 0.2], ["path", 0.95, 0.0]],
+	[["marsh", 1.5, 0.2], ["marsh", 1.2, 0.55], ["earth", 1.0, 0.3]],
+	[["void", 1.15, 0.2], ["void", 0.9, 0.5], ["void", 1.4, 0.0]],
+]
+## what stands around: three kinds of tall things, then the low one
+const PROPS := [
+	["bamboo", "pine", "maple", "rock"],
+	["bamboo", "bamboo", "bamboo", "rock"],
+	["snowpine", "snowpine", "deadtree", "snowrock"],
+	["deadtree", "ruin", "deadtree", "rock"],
+	["reeds", "deadtree", "reeds", "rock"],
+	["crystal", "pillar", "crystal", "crystal"],
+]
+## what stands inside a room, and how tall
+const BLOCKS := [["rock", 2.0], ["rock", 2.0], ["snowrock", 2.2], ["ruin", 3.3], ["deadtree", 2.8], ["pillar", 3.0]]
 const HERO_TALL := 2.5
 const POOL := 160
 
@@ -93,6 +113,11 @@ func _ready() -> void:
 			c.visible = false
 	_lantern_card = _sprite()
 	_lantern.add_child(_lantern_card)
+	for c in _trader.get_children():
+		c.queue_free()
+	var merchant := _sprite()
+	_show(merchant, "trader", 2.4, false)
+	_trader.add_child(merchant)
 
 
 func _sprite() -> Sprite3D:
@@ -170,7 +195,16 @@ func _build_level() -> void:
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 		tools.append(st)
-	var spots := {"bamboo": [], "maple": [], "pine": [], "rock": []}
+	var props: Array = PROPS[sim.zone]
+	var spots := {}
+	for name_: String in props + [BLOCKS[sim.zone][0]]:
+		spots[name_] = []
+	var inside := {}                     # cells under the things that stand in rooms
+	for q: Array in sim.map.blocks:
+		for j in range(int(q[1]), int(q[1]) + int(q[3])):
+			for i in range(int(q[0]), int(q[0]) + int(q[2])):
+				inside[j * Map.W + i] = true
+		spots[BLOCKS[sim.zone][0]].append([Vector3(int(q[0]) + float(q[2]) * 0.5, 0.0, int(q[1]) + float(q[3]) * 0.8), float(BLOCKS[sim.zone][1])])
 	for y in Map.H:
 		for x in Map.W:
 			var open := sim.map.open_cell(x, y)
@@ -184,7 +218,7 @@ func _build_level() -> void:
 				var shade := _shade(x + int(q.x), y + int(q.y))
 				tools[kind].set_color(Color(shade, shade, shade))
 				tools[kind].add_vertex(Vector3(x + q.x, h, y + q.y))
-			if open or not _near_floor(x, y, 3):
+			if open or not _near_floor(x, y, 3) or inside.has(y * Map.W + x):
 				continue
 			var n := _noise(x, y)
 			var at := Vector3(x + 0.5 + (_noise(y, x) - 0.5) * 0.7, 0.0, y + 0.5 + (_noise(x + 7, y + 3) - 0.5) * 0.7)
@@ -195,21 +229,22 @@ func _build_level() -> void:
 					front = front or sim.map.open_cell(x + ox, y - oy)
 			if front:
 				if n < 0.3:
-					spots.rock.append([at, 0.6 + n])
+					spots[props[3]].append([at, 0.6 + n])
 			elif n < 0.5:
 				var region := _noise(x / 8 + 3, y / 8 + 11)
 				if n < 0.1:
-					spots.rock.append([at, 0.9 + n * 4.0])
+					spots[props[3]].append([at, 0.9 + n * 4.0])
 				elif region < 0.45:
-					spots.bamboo.append([at, 2.6 + n * 3.0])
+					spots[props[0]].append([at, 2.6 + n * 3.0])
 				elif region < 0.72:
-					spots.pine.append([at, 2.6 + n * 3.0])
+					if props[1] != "ruin" or n < 0.22:        # houses are wide: fewer of them
+						spots[props[1]].append([at, 2.6 + n * 3.0])
 				elif n < 0.3:
-					spots.maple.append([at, 2.2 + n * 3.0])
+					spots[props[2]].append([at, 2.2 + n * 3.0])
 	var ground := Node3D.new()
 	add_child(ground)
 	_scenery.append(ground)
-	var looks := [["grass", 1.6, 0.4], ["earth", 1.2, 0.15], ["path", 1.15, 0.0]]
+	var looks: Array = GROUNDS[sim.zone]
 	for i in 3:
 		var mesh := tools[i].commit()
 		if mesh.get_surface_count() == 0:
@@ -307,10 +342,16 @@ func _draw_mobs() -> void:
 			swell = 0.9
 			tint = Color(3.5, 3.5, 4.0)
 		var tall: float = TALL[k] * (0.9 + fposmod(m.id * 0.137, 0.2))
+		var high := absf(sin(t * 0.7)) * 0.08
+		if k == Sim.WISP:
+			high = 0.55 + sin(t * 0.6) * 0.2
+		if m.leap > 0.0:
+			var part := clampf(m.leap / 0.32, 0.0, 1.0)
+			high = part * (1.0 - part) * 5.0
 		_show(sprite, NAMES[k], tall, sim.x < m.x)
 		sprite.modulate = tint
 		sprite.scale = Vector3(swell * (1.0 - breathe), swell * (1.0 + breathe), 1.0)
-		sprite.position = Vector3(m.x, absf(sin(t * 0.7)) * 0.08, m.y)
+		sprite.position = Vector3(m.x, high, m.y)
 		sprite.visible = true
 		var r: float = float(Sim.KINDS[k][2]) * 2.1
 		_shadows.multimesh.set_instance_transform(s, Transform3D(Basis().scaled(Vector3(r, 1, r * 0.75)), Vector3(m.x, 0.03, m.y)))
@@ -326,7 +367,7 @@ func event(e: Array) -> void:
 		_attack = 0.22
 	match str(e[0]):
 		"die":                           # the body bursts into black smoke with a violet heart
-			var big: float = 2.2 if int(e[3]) == Sim.BRUTE else 1.0
+			var big: float = 2.2 if int(e[3]) == Sim.BRUTE or int(e[3]) == Sim.MOTHER else (3.2 if int(e[3]) == Sim.ECLIPSE else 1.0)
 			for i in 6:
 				_smoke(Vector3(e[1], 0.5 + i * 0.16 * big, e[2]) + Vector3(sin(i * 2.4), 0, cos(i * 2.4)) * 0.35 * big, Color(0.05, 0.01, 0.09, 0.95), 0.8 * big, 0.6)
 			_smoke(Vector3(e[1], 0.9 * big, e[2]), Color(0.72, 0.4, 1.0, 0.9), 0.7 * big, 0.25)
