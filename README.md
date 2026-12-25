@@ -1,7 +1,36 @@
 # Consuming Shadows
 
-A top-down hack and slay in the samurai world: living void creatures drain the colour from the land, and a samurai or an archer cuts it back.
+A top-down hack and slay: cut back the living dark that drinks the colour from the land.
 
-**Status:** in the works, not playable yet.
+**Play:** https://stewie-steward.github.io/consuming-shadows/
 
-More about the game: https://stewie-steward.github.io/game-library/
+This is an early test version. Two themes in Settings: Samurai (painted) and Retro (plain shapes).
+
+## Rules
+- Pick the samurai (katana) or the archer (long bow).
+- Every province is laid out new. Find the lantern, cut down its guards and stand beside it: it lights again and the colour returns.
+- The Unlit leave gold and gear. Gear in four ranks changes your damage, life, speed, critical hits and skills; two named weapons change how a skill works.
+- A creature that swells and glows red is about to strike.
+- If you fall you try the province again. You lose a fifth of your gold and keep your gear.
+- Your run is kept at the start of every province.
+
+## Controls
+| | Keyboard and mouse | Touch | Gamepad |
+|---|---|---|---|
+| Walk | WASD or left click | left thumb | left stick |
+| Attack (hold to draw the bow) | click an enemy, or Shift + click | ATTACK | X or right trigger |
+| Block / volley | right click | BLOCK / VOLLEY | LB |
+| Dash / arrow rain | 1 | DASH / RAIN | Y |
+| Whirl / snare | 2 | WHIRL / SNARE | RB |
+| Dodge | Space | DODGE | B |
+| Tea (healing) | Q | TEA | cross up |
+| Bag | I | BAG | Back |
+| Pause | Esc or P | pause button | Start |
+
+F1: tuning sliders. F3: pictures a second.
+
+## Build
+Open the folder with Godot 4.8 (standard edition).
+
+## Licence
+Code and art of this game: all rights reserved. Made with the Godot Engine (MIT licence, see THIRD-PARTY.txt).

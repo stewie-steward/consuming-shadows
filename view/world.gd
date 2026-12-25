@@ -1,0 +1,482 @@
+extends Node3D
+## The picture of the level: plain shapes under a tilted camera. Reads the rules, never changes them.
+const Sim := preload("res://rules/sim.gd")
+const Map := preload("res://rules/map.gd")
+const Look := preload("res://view/look.gd")
+const MAX_MOBS := 400
+const BODY_SCALE := [0.34, 0.45, 0.42, 0.85]
+const BODY_TALL := [0.75, 1.55, 1.25, 1.9]
+
+var sim: Sim
+var camera := Camera3D.new()
+var eye := Vector3(0, 11.0, 7.6)          ## where the camera stands over the hero
+var calm := false
+var _hero := Node3D.new()
+var _weapon := Node3D.new()
+var _lamp := OmniLight3D.new()
+var _floor := MultiMeshInstance3D.new()
+var _walls := MultiMeshInstance3D.new()
+var _bodies: Array[MultiMeshInstance3D] = []
+var _embers: MultiMeshInstance3D
+var _arrows: MultiMeshInstance3D
+var _spit: MultiMeshInstance3D
+var _gold: MultiMeshInstance3D
+var _beams: MultiMeshInstance3D
+var _lantern := Node3D.new()
+var _lantern_core: StandardMaterial3D
+var _lantern_light := OmniLight3D.new()
+var _fx: Array = []                      ## [node, material, age, life, grow]
+var _floor_colors: PackedColorArray
+var _wall_colors: PackedColorArray
+var _colour := 0.0                       ## 0 drained, 1 the colour is back
+var _colour_drawn := -1.0
+var _swing := 0.0
+var _swing_side := 1.0
+var _time := 0.0
+
+
+func _ready() -> void:
+	var env := WorldEnvironment.new()
+	var e := Environment.new()
+	e.background_mode = Environment.BG_COLOR
+	e.background_color = Look.BG2
+	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	e.ambient_light_color = Color("9fb4d8")
+	e.ambient_light_energy = 0.8
+	env.environment = e
+	add_child(env)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-55, 35, 0)
+	sun.light_energy = 0.95
+	sun.light_color = Color("cfd8ff")
+	add_child(sun)
+	camera.fov = 40.0
+	add_child(camera)
+	_lamp.light_color = Color("ffc977")
+	_lamp.light_energy = 1.8
+	_lamp.omni_range = 8.0
+	add_child(_lamp)
+	add_child(_floor)
+	add_child(_walls)
+	add_child(_hero)
+	var ball := SphereMesh.new()
+	ball.radius = 1.0
+	ball.height = 2.0
+	ball.radial_segments = 10
+	ball.rings = 6
+	var tar := _blob()
+	for k in 4:
+		var m := _mat(Color("07050d"))
+		m.emission_enabled = true
+		m.emission = Color("2a1050")
+		m.emission_energy_multiplier = 0.55
+		m.rim_enabled = true
+		m.rim = 1.0
+		m.rim_tint = 1.0
+		_bodies.append(_multi(tar, m, MAX_MOBS, false))
+	_embers = _multi(ball, _glow(Color.WHITE), MAX_MOBS, true)
+	_arrows = _multi(_box(0.07, 0.07, 0.8), _glow(Color.WHITE), 120, true)
+	_spit = _multi(ball, _glow(Color.WHITE), 120, true)
+	var coin := CylinderMesh.new()
+	coin.top_radius = 0.16
+	coin.bottom_radius = 0.16
+	coin.height = 0.07
+	coin.radial_segments = 8
+	_gold = _multi(coin, _glow(Look.GOLD), 200, false)
+	_beams = _multi(_box(0.14, 1.8, 0.14), _glow(Color.WHITE), 60, true)
+	_build_lantern()
+
+
+func _mat(c: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.roughness = 0.9
+	return m
+
+
+func _glow(c: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = c
+	m.vertex_color_use_as_albedo = true
+	return m
+
+
+## a lumpy body of tar with arms and two tendrils, one mesh for all of them
+func _blob() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	var part := SphereMesh.new()
+	part.radius = 1.0
+	part.height = 2.0
+	part.radial_segments = 8
+	part.rings = 5
+	# centre x, y, z and size x, y, z; the front is +z
+	for q: Array in [[0.0, -0.15, 0.0, 0.9, 0.85, 0.8], [0.0, 0.55, 0.1, 0.55, 0.5, 0.55], [0.85, -0.2, 0.35, 0.28, 0.6, 0.28], [-0.85, -0.3, 0.3, 0.3, 0.55, 0.3], [0.4, 0.75, -0.3, 0.14, 0.55, 0.14], [0.55, 1.15, -0.5, 0.09, 0.3, 0.09], [-0.45, 0.6, -0.45, 0.12, 0.5, 0.12], [0.3, -0.7, -0.35, 0.45, 0.3, 0.45], [-0.4, -0.75, 0.2, 0.4, 0.25, 0.4]]:
+		st.append_from(part, 0, Transform3D(Basis().scaled(Vector3(q[3], q[4], q[5])), Vector3(q[0], q[1], q[2])))
+	return st.commit()
+
+
+func _box(x: float, y: float, z: float) -> BoxMesh:
+	var b := BoxMesh.new()
+	b.size = Vector3(x, y, z)
+	return b
+
+
+func _part(parent: Node3D, mesh: Mesh, mat: Material, at: Vector3, rot := Vector3.ZERO) -> MeshInstance3D:
+	var i := MeshInstance3D.new()
+	i.mesh = mesh
+	i.material_override = mat
+	i.position = at
+	i.rotation_degrees = rot
+	parent.add_child(i)
+	return i
+
+
+func _multi(mesh: Mesh, mat: Material, count: int, colors: bool) -> MultiMeshInstance3D:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = colors
+	mm.mesh = mesh
+	mm.instance_count = count
+	mm.visible_instance_count = 0
+	var i := MultiMeshInstance3D.new()
+	i.multimesh = mm
+	i.material_override = mat
+	i.custom_aabb = AABB(Vector3(-5, -5, -5), Vector3(110, 20, 80))
+	add_child(i)
+	return i
+
+
+func _build_lantern() -> void:
+	var stone := _mat(Color("6d7280"))
+	_part(_lantern, _box(1.1, 0.3, 1.1), stone, Vector3(0, 0.15, 0))
+	_part(_lantern, _box(0.4, 1.1, 0.4), stone, Vector3(0, 0.85, 0))
+	_part(_lantern, _box(0.95, 0.14, 0.95), stone, Vector3(0, 1.45, 0))
+	_lantern_core = StandardMaterial3D.new()
+	_lantern_core.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_part(_lantern, _box(0.5, 0.55, 0.5), _lantern_core, Vector3(0, 1.8, 0))
+	var roof := CylinderMesh.new()
+	roof.top_radius = 0.05
+	roof.bottom_radius = 0.85
+	roof.height = 0.5
+	roof.radial_segments = 4
+	_part(_lantern, roof, stone, Vector3(0, 2.32, 0), Vector3(0, 45, 0))
+	_lantern_light.light_color = Color("ffc977")
+	_lantern_light.omni_range = 14.0
+	_lantern_light.position = Vector3(0, 2.4, 0)
+	_lantern.add_child(_lantern_light)
+	add_child(_lantern)
+
+
+func _build_hero() -> void:
+	for c in _hero.get_children():
+		_hero.remove_child(c)
+		c.queue_free()
+	_weapon = Node3D.new()
+	var sam := sim.cls == Sim.SAMURAI
+	var cloth := _mat(Color("b3262f") if sam else Color("2f55b8"))
+	var dark := _mat(Color("1d1a24"))
+	var skin := _mat(Color("e8bd98"))
+	var steel := _glow(Color("eaf6ff"))
+	var body := CylinderMesh.new()
+	body.top_radius = 0.26
+	body.bottom_radius = 0.42
+	body.height = 0.95
+	body.radial_segments = 8
+	_part(_hero, body, cloth, Vector3(0, 0.62, 0))
+	_part(_hero, _box(0.62, 0.34, 0.4), dark, Vector3(0, 1.0, 0))
+	var head := SphereMesh.new()
+	head.radius = 0.23
+	head.height = 0.46
+	_part(_hero, head, skin, Vector3(0, 1.38, 0))
+	if sam:
+		var helm := CylinderMesh.new()
+		helm.top_radius = 0.1
+		helm.bottom_radius = 0.4
+		helm.height = 0.22
+		_part(_hero, helm, dark, Vector3(0, 1.57, 0))
+		_part(_hero, _box(0.44, 0.06, 0.06), _glow(Look.GOLD), Vector3(0, 1.68, -0.24), Vector3(0, 0, 0))
+		_part(_weapon, _box(0.06, 0.03, 1.15), steel, Vector3(0, 0, -0.85))
+		_part(_weapon, _box(0.09, 0.09, 0.32), dark, Vector3(0, 0, -0.12))
+		_weapon.position = Vector3(0.2, 0.95, 0)
+	else:
+		_part(_hero, _box(0.2, 0.2, 0.45), dark, Vector3(0, 1.45, 0.25))
+		var wood := _glow(Color("c98a4b"))
+		# the yumi: long above the hand, short below
+		for seg: Array in [[0.95, -28.0, 0.55], [0.45, -12.0, 0.55], [0.0, 0.0, 0.5], [-0.4, 16.0, 0.4]]:
+			var z: float = absf(float(seg[0])) * 0.25
+			_part(_weapon, _box(0.06, float(seg[2]), 0.06), wood, Vector3(0, float(seg[0]), z), Vector3(-float(seg[1]), 0, 0))
+		_weapon.position = Vector3(0.12, 0.95, -0.55)
+	_hero.add_child(_weapon)
+
+
+func start(s: Sim) -> void:
+	sim = s
+	_colour = 0.0
+	_colour_drawn = -1.0
+	for f: Array in _fx:
+		f[0].queue_free()
+	_fx.clear()
+	_build_hero()
+	_build_level()
+	_lantern.position = Vector3(s.map.end_x, 0, s.map.end_y - 0.9)
+	update(0.0)
+
+
+func _noise(x: int, y: int) -> float:
+	return fposmod(sin(float(x) * 12.9898 + float(y) * 78.233) * 43758.5453, 1.0)
+
+
+func _build_level() -> void:
+	var floors: Array[Vector2i] = []
+	var walls: Array[Vector2i] = []
+	for y in Map.H:
+		for x in Map.W:
+			if sim.map.open_cell(x, y):
+				floors.append(Vector2i(x, y))
+			else:
+				for o: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(-1, -1), Vector2i(1, -1), Vector2i(-1, 1)]:
+					if sim.map.open_cell(x + o.x, y + o.y):
+						walls.append(Vector2i(x, y))
+						break
+	var fm := _mat(Color.WHITE)
+	fm.vertex_color_use_as_albedo = true
+	_floor.material_override = fm
+	_walls.material_override = fm
+	_floor.multimesh = _tiles(floors.size(), _box(1.0, 0.2, 1.0))
+	_walls.multimesh = _tiles(walls.size(), _box(0.96, 1.0, 0.96))
+	_floor_colors = PackedColorArray()
+	_wall_colors = PackedColorArray()
+	for i in floors.size():
+		var c := floors[i]
+		var n := _noise(c.x, c.y)
+		_floor.multimesh.set_instance_transform(i, Transform3D(Basis(), Vector3(c.x + 0.5, -0.1 - n * 0.05, c.y + 0.5)))
+		var patch := _noise(c.x / 7, c.y / 7)
+		var col := Color("6f7f3c") if patch < 0.45 else (Color("8a6a45") if patch < 0.75 else Color("7b7a6c"))
+		_floor_colors.append(col.darkened(n * 0.22))
+	for i in walls.size():
+		var c := walls[i]
+		var n := _noise(c.y, c.x)
+		# walls in front of the hero (towards the camera) stay low
+		var front := false
+		for ox in range(-1, 2):
+			front = front or sim.map.open_cell(c.x + ox, c.y - 1) or sim.map.open_cell(c.x + ox, c.y - 2)
+		var h := 0.3 + n * 0.3 if front else 0.9 + n * 1.3
+		_walls.multimesh.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(1, h, 1)), Vector3(c.x + 0.5, h * 0.5 - 0.1, c.y + 0.5)))
+		var col := Color("2f6b45") if _noise(c.x / 5, c.y / 5) < 0.55 else Color("8a3b28")
+		_wall_colors.append(col.darkened(n * 0.35))
+	_paint()
+
+
+func _tiles(count: int, mesh: Mesh) -> MultiMesh:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = mesh
+	mm.instance_count = count
+	return mm
+
+
+## the land is drained until the lantern burns
+func _paint() -> void:
+	_colour_drawn = _colour
+	for pair: Array in [[_floor, _floor_colors], [_walls, _wall_colors]]:
+		var mm: MultiMesh = pair[0].multimesh
+		var cols: PackedColorArray = pair[1]
+		for i in cols.size():
+			var c := cols[i]
+			var g := c.get_luminance()
+			mm.set_instance_color(i, Color(g * 1.05, g * 1.1, g * 1.2, 1).lerp(c, 0.4 + 0.6 * _colour))
+
+
+func update(dt: float) -> void:
+	if sim == null:
+		return
+	_time += dt
+	var p := Vector3(sim.x, 0, sim.y)
+	_hero.position = p
+	_hero.rotation.y = atan2(-sim.fx, -sim.fy)
+	_hero.visible = not sim.dead
+	_hero.position.y = absf(sin(_time * 11.0)) * 0.07 if sim.moving else 0.0
+	_lamp.position = p + Vector3(0, 2.4, 0.6)
+	camera.position = p + eye
+	camera.look_at(p + Vector3(0, 0.4, -0.6))
+	_swing = maxf(0.0, _swing - dt * 5.0)
+	if sim.cls == Sim.SAMURAI:
+		var a := 0.9 - _swing * 2.6 if _swing > 0.0 else 0.25
+		if sim.whirl > 0.0:
+			_weapon.rotation.y = _time * 22.0
+		elif sim.parry > 0.0:
+			_weapon.rotation.y = 1.5
+		else:
+			_weapon.rotation.y = a * _swing_side
+	else:
+		_weapon.position.z = -0.55 + sim.charge * 0.12
+	_draw_mobs()
+	_draw_things()
+	var lit := 1.0 if sim.lit else sim.lantern
+	_colour = move_toward(_colour, 1.0 if sim.lit else 0.0, dt * 0.6)
+	if absf(_colour - _colour_drawn) > 0.04 or (_colour != _colour_drawn and (_colour == 0.0 or _colour == 1.0)):
+		_paint()
+	_lantern_core.albedo_color = Color("241a3a").lerp(Color("ffd98a"), lit)
+	_lantern_light.light_energy = lit * 3.0 + 0.001
+	_step_fx(dt)
+
+
+func _draw_mobs() -> void:
+	var counts := [0, 0, 0, 0]
+	var n := 0
+	for m in sim.mobs:
+		var k := m.kind
+		var i: int = counts[k]
+		if i >= MAX_MOBS or n >= MAX_MOBS or absf(m.x - sim.x) > 22.0 or absf(m.y - sim.y) > 18.0:
+			continue
+		counts[k] = i + 1
+		var r: float = BODY_SCALE[k]
+		var tall: float = BODY_TALL[k]
+		var t := _time * (7.0 if m.awake else 2.0) + m.id * 1.7
+		var breathe := sin(t) * 0.1
+		var swell := 1.0
+		if m.wind > 0.0:
+			swell = 1.25
+		if m.hurt > 0.0:
+			swell = 0.82
+		var sx := r * swell * (1.0 - breathe * 0.6)
+		var sy := tall * 0.5 * swell * (1.0 + breathe)
+		var turn := atan2(sim.x - m.x, sim.y - m.y)
+		var basis := Basis(Vector3.UP, turn) * Basis().scaled(Vector3(sx, sy, sx * (1.25 if k == Sim.CREEPER else 1.0)))
+		_bodies[k].multimesh.set_instance_transform(i, Transform3D(basis, Vector3(m.x, sy * 0.92, m.y)))
+		var front := Vector3(sin(turn), 0, cos(turn)) * sx * 0.95
+		var er := 0.11 if k != Sim.BRUTE else 0.24
+		var col := Look.VOID
+		if m.wind > 0.0:
+			col = Color("ff4a4a")
+			er *= 1.7
+		if m.hurt > 0.0:
+			col = Color.WHITE
+		_embers.multimesh.set_instance_transform(n, Transform3D(Basis().scaled(Vector3.ONE * er), Vector3(m.x, sy * 1.25, m.y) + front))
+		_embers.multimesh.set_instance_color(n, col)
+		n += 1
+	for k in 4:
+		_bodies[k].multimesh.visible_instance_count = counts[k]
+	_embers.multimesh.visible_instance_count = n
+
+
+func _draw_things() -> void:
+	var a := 0
+	var s := 0
+	for q: Array in sim.shots:
+		var at := Vector3(q[0], 0.95, q[1])
+		if q[6] and a < 120:
+			var basis := Basis(Vector3.UP, atan2(q[2], q[3]))
+			if int(q[9]) == 1:
+				basis = basis * Basis().scaled(Vector3(2.0, 2.0, 1.5))
+			_arrows.multimesh.set_instance_transform(a, Transform3D(basis, at))
+			_arrows.multimesh.set_instance_color(a, Color("8fe8ff") if int(q[9]) == 1 else Color("f2e6c8"))
+			a += 1
+		elif not q[6] and s < 120:
+			_spit.multimesh.set_instance_transform(s, Transform3D(Basis().scaled(Vector3.ONE * 0.22), at))
+			_spit.multimesh.set_instance_color(s, Color("c060ff"))
+			s += 1
+	_arrows.multimesh.visible_instance_count = a
+	_spit.multimesh.visible_instance_count = s
+	var g := 0
+	var b := 0
+	for d: Array in sim.drops:
+		if d[3] == null and g < 200:
+			_gold.multimesh.set_instance_transform(g, Transform3D(Basis(Vector3(1, 0, 0), 0.5) * Basis(Vector3.UP, _time * 3.0), Vector3(d[0], 0.25, d[1])))
+			g += 1
+		elif d[3] != null and b < 60:
+			_beams.multimesh.set_instance_transform(b, Transform3D(Basis(Vector3.UP, _time * 2.0), Vector3(d[0], 0.9 + sin(_time * 3.0) * 0.08, d[1])))
+			_beams.multimesh.set_instance_color(b, Look.RANK_COLORS[int(d[3].rank)])
+			b += 1
+	_gold.multimesh.visible_instance_count = g
+	_beams.multimesh.visible_instance_count = b
+
+
+# ---------------------------------------------------------------- short-lived effects
+
+func _fx_mesh(mesh: Mesh, color: Color, at: Vector3, life: float, grow: float, turn := 0.0) -> void:
+	if _fx.size() > 60:
+		return
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.albedo_color = color
+	var node := _part(self, mesh, m, at)
+	node.rotation.y = turn
+	_fx.append([node, m, 0.0, life, grow, color.a])
+
+
+## a flat piece of a ring around the hero, pointing along -z
+func _arc(inner: float, outer: float, half: float) -> ArrayMesh:
+	var v := PackedVector3Array()
+	for i in 17:
+		var a := -half + 2.0 * half * i / 16.0
+		var d := Vector3(sin(a), 0, -cos(a))
+		v.append(d * outer)
+		v.append(d * inner)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = v
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLE_STRIP, arrays)
+	return mesh
+
+
+func event(e: Array) -> void:
+	var at := Vector3(e[1], 0.8, e[2])
+	match str(e[0]):
+		"slash", "slash3":
+			_swing = 1.0
+			_swing_side = -_swing_side
+			var big: bool = e[0] == "slash3"
+			_fx_mesh(_arc(0.9, 2.5 if big else 2.0, 1.7 if big else 1.15), Color(1.0, 0.85, 0.55, 0.75), at, 0.18, 0.15, atan2(-float(e[3]), -float(e[4])))
+		"whirl":
+			_fx_mesh(_arc(1.2, 2.3, PI), Color(1.0, 0.8, 0.5, 0.5), at, 0.2, 0.1)
+		"guard":
+			_fx_mesh(_arc(0.75, 0.95, 1.0), Color(0.5, 0.95, 1.0, 0.8), at, 0.35, 0.0, atan2(-float(e[3]), -float(e[4])))
+		"parry":
+			_fx_mesh(_arc(0.3, 1.6, PI), Color(0.85, 1.0, 1.0, 0.25 if calm else 0.85), at, 0.25, 1.2)
+		"rain":
+			_fx_mesh(_arc(float(e[3]) - 0.12, float(e[3]), PI), Color(0.6, 0.9, 1.0, 0.7), Vector3(e[1], 0.1, e[2]), 1.8, 0.0)
+		"burst":
+			for i in 7:
+				var o := Vector3(sin(i * 2.4) * float(e[3]) * (i / 7.0), 1.0, cos(i * 2.4) * float(e[3]) * (i / 7.0))
+				_fx_mesh(_box(0.06, 1.1, 0.06), Color(0.9, 0.95, 1.0, 0.8), Vector3(e[1], 0, e[2]) + o, 0.14, 0.0)
+		"snare":
+			_fx_mesh(_arc(0.4, float(e[3]), PI), Color(0.45, 1.0, 0.75, 0.45), Vector3(e[1], 0.12, e[2]), 0.7, 0.05)
+		"slam":
+			_fx_mesh(_arc(1.0, 2.0, PI), Color(0.66, 0.38, 1.0, 0.6), Vector3(e[1], 0.15, e[2]), 0.35, 0.4)
+		"die":
+			for i in 6:
+				var o := Vector3(sin(i * 1.9) * 0.4, 0.2 + i * 0.12, cos(i * 1.9) * 0.4)
+				_fx_mesh(_box(0.16, 0.16, 0.16), Color(0.12, 0.03, 0.22, 0.95), Vector3(e[1], 0.3, e[2]) + o, 0.45, 2.0)
+		"lit":
+			_fx_mesh(_arc(2.0, 2.6, PI), Color(1.0, 0.85, 0.5, 0.3 if calm else 0.7), Vector3(e[1], 0.2, e[2]), 1.4, 5.0)
+
+
+func _step_fx(dt: float) -> void:
+	var keep: Array = []
+	for f: Array in _fx:
+		f[2] += dt
+		var t: float = f[2] / f[3]
+		if t >= 1.0:
+			f[0].queue_free()
+			continue
+		f[0].scale = Vector3.ONE * (1.0 + float(f[4]) * t)
+		var m: StandardMaterial3D = f[1]
+		m.albedo_color.a = float(f[5]) * (1.0 - t * t)
+		keep.append(f)
+	_fx = keep
+
+
+## where the pointer meets the ground at the height of a body
+func ground_at(screen: Vector2) -> Vector2:
+	var from := camera.project_ray_origin(screen)
+	var dir := camera.project_ray_normal(screen)
+	if dir.y > -0.01:
+		return Vector2(sim.x, sim.y)
+	var t := (0.7 - from.y) / dir.y
+	return Vector2(from.x + dir.x * t, from.z + dir.z * t)

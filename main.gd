@@ -1,0 +1,30 @@
+extends Node
+## Start. Without options the game opens. For tests: --selftest=N, --play=input|demo, --shots=folder, --touch
+const App := preload("res://view/app.gd")
+const Robot := preload("res://tests/robot.gd")
+const Selftest := preload("res://tests/selftest.gd")
+
+
+func _ready() -> void:
+	var o := {}
+	for a in OS.get_cmdline_user_args():
+		o[a.get_slice("=", 0)] = a.get_slice("=", 1) if "=" in a else "1"
+	if OS.has_feature("web"):                # the same options behind the address: ?selftest=1
+		for a in str(JavaScriptBridge.eval("location.search")).trim_prefix("?").split("&", false):
+			o["--" + a.get_slice("=", 0)] = a.get_slice("=", 1) if "=" in a else "1"
+	if o.has("--selftest"):
+		var ok := Selftest.run(maxi(1, int(o["--selftest"])))
+		if not OS.has_feature("web"):
+			get_tree().quit(0 if ok else 1)
+		return
+	var app := App.new()
+	app.keep = not o.has("--play")
+	app.touch.enabled = o.has("--touch")
+	app.touch.forced = app.touch.enabled
+	add_child(app)
+	if o.has("--play"):
+		var r := Robot.new()
+		r.app = app
+		r.mode = o["--play"]
+		r.shots = o.get("--shots", "")
+		add_child(r)

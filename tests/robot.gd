@@ -1,0 +1,216 @@
+extends Node
+## Plays the running game. --play=input presses real keys and touches the real screen places.
+## --play=demo lets the test player fight and saves pictures.
+const Sim := preload("res://rules/sim.gd")
+const Bot := preload("res://tests/bot.gd")
+
+var app
+var mode := "input"
+var shots := ""
+var _bad := 0
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	app.fixed_seed = 5
+	_run()
+
+
+func _wait(seconds: float) -> void:
+	await get_tree().create_timer(seconds).timeout
+
+
+func _shot(name_: String) -> void:
+	if shots == "" or DisplayServer.get_name() == "headless":
+		return
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(shots.path_join(name_ + ".png"))
+
+
+func _check(good: bool, what: String) -> void:
+	print(("ok   " if good else "FAIL ") + what)
+	if not good:
+		_bad += 1
+
+
+func _key(code: Key, down: bool) -> void:
+	var e := InputEventKey.new()
+	e.keycode = code
+	e.physical_keycode = code
+	e.pressed = down
+	Input.parse_input_event(e)
+
+
+func _mouse(at: Vector2, down: bool) -> void:
+	var p := get_viewport().get_final_transform() * at
+	var move := InputEventMouseMotion.new()
+	move.position = p
+	move.global_position = p
+	Input.parse_input_event(move)
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.position = p
+	e.global_position = p
+	e.pressed = down
+	Input.parse_input_event(e)
+
+
+func _finger(i: int, at: Vector2, down: bool) -> void:
+	var e := InputEventScreenTouch.new()
+	e.index = i
+	e.position = get_viewport().get_final_transform() * at
+	e.pressed = down
+	Input.parse_input_event(e)
+
+
+func _drag(i: int, at: Vector2) -> void:
+	var e := InputEventScreenDrag.new()
+	e.index = i
+	e.position = get_viewport().get_final_transform() * at
+	Input.parse_input_event(e)
+
+
+func _run() -> void:
+	await _wait(1.0)
+	if mode == "input":
+		await _input_test()
+	elif mode == "crowd":
+		await _crowd()
+	else:
+		await _demo()
+	print("ROBOT OK" if _bad == 0 else "ROBOT FAIL %d" % _bad)
+	get_tree().quit(0 if _bad == 0 else 1)
+
+
+func _input_test() -> void:
+	await _shot("menu")
+	for cls in 2:
+		app.new_run(cls)
+		await _wait(0.5)
+		var x0: float = app.sim.x
+		_key(KEY_D, true)
+		await _wait(0.6)
+		_key(KEY_D, false)
+		_check(app.sim.x > x0 + 1.0, "hero %d walks with D" % cls)
+		x0 = app.sim.x
+		_key(KEY_SPACE, true)
+		await _wait(0.3)
+		_key(KEY_SPACE, false)
+		_check(app.sim.cd_dodge > 0.0, "hero %d dodges with Space" % cls)
+		_key(KEY_1, true)
+		await _wait(0.1)
+		_key(KEY_1, false)
+		_check(app.sim.cd_skill1 > 0.0, "hero %d uses skill 1" % cls)
+		_key(KEY_I, true)
+		await _wait(0.2)
+		_key(KEY_I, false)
+		_check(app.page == "bag", "I opens the bag")
+		await _shot("bag%d" % cls)
+		_key(KEY_ESCAPE, true)
+		await _wait(0.2)
+		_key(KEY_ESCAPE, false)
+		_check(app.page == "", "Esc closes it")
+
+		# mouse: click on the ground to walk there, click on an enemy to attack it
+		app.new_run(cls)
+		await _wait(0.5)
+		var start := Vector2(app.sim.x, app.sim.y)
+		var goal: Vector2 = start + Vector2(2.5, 1.0)
+		_mouse(app.world.camera.unproject_position(Vector3(goal.x, 0.7, goal.y)), true)
+		await _wait(0.1)
+		_mouse(app.world.camera.unproject_position(Vector3(goal.x, 0.7, goal.y)), false)
+		await _wait(1.2)
+		_check(Vector2(app.sim.x, app.sim.y).distance_to(goal) < 0.8, "hero %d walks to a mouse click" % cls)
+		var foe: Sim.Mob = app.sim.mobs[0]
+		foe.x = app.sim.x + 3.0
+		foe.y = app.sim.y
+		foe.stun = 30.0
+		var life := foe.hp
+		await _wait(0.2)
+		var at: Vector2 = app.world.camera.unproject_position(Vector3(foe.x, 0.7, foe.y))
+		_mouse(at, true)
+		await _wait(1.2)
+		_mouse(at, false)
+		await _wait(0.5)                    # the archer looses when the button is let go
+		_check(foe.hp < life or foe.dead, "hero %d attacks the clicked enemy" % cls)
+
+		# touch
+		await _wait(1.0)
+		_finger(0, Vector2(300, 800), true)
+		await _wait(0.1)
+		_check(app.touch.enabled, "a touch turns the on-screen controls on")
+		x0 = app.sim.x
+		_drag(0, Vector2(150, 800))
+		await _wait(0.6)
+		_check(app.sim.x < x0 - 0.8, "hero %d walks with the left thumb" % cls)
+		app.sim.cd_skill2 = 0.0
+		_finger(1, Vector2(1825, 650), true)
+		await _wait(0.15)
+		_check(app.sim.cd_skill2 > 0.0, "skill 2 by touch while walking")
+		_finger(1, Vector2(1825, 650), false)
+		_finger(2, Vector2(1735, 885), true)
+		await _wait(1.3)
+		_check(app.sim.combo_time > 0.0 or app.sim.drawn or app.sim.arrows_loosed > 0, "hero %d attacks by touch" % cls)
+		await _shot("touch%d" % cls)
+		_finger(2, Vector2(1735, 885), false)
+		_finger(0, Vector2(150, 800), false)
+		_finger(3, Vector2(1852, 140), true)
+		await _wait(0.2)
+		_finger(3, Vector2(1852, 140), false)
+		_check(app.page == "pause", "pause by touch")
+		app.show_main()
+		await _wait(0.2)
+
+
+## pictures of a crowd around the hero, to judge the look
+func _crowd() -> void:
+	for cls in 2:
+		app.fixed_seed = 12
+		app.new_run(cls)
+		var sim: Sim = app.sim
+		var n := 0
+		for m in sim.mobs:
+			if n >= 11:
+				break
+			var a := n * TAU / 11.0 + 0.3
+			var d := 3.2 + (n % 3) * 0.9
+			var x := sim.x + cos(a) * d
+			var y := sim.y + sin(a) * d * 0.8
+			if not sim.map.fits(x, y, 0.3):
+				continue
+			m.x = x
+			m.y = y
+			m.stun = 60.0
+			if n == 4:
+				m.kind = Sim.BRUTE
+			n += 1
+		await _wait(0.6)
+		await _shot("crowd%d" % cls)
+
+
+func _demo() -> void:
+	for cls in 2:
+		app.fixed_seed = 12
+		app.new_run(cls)
+		app.bot = Bot.new()
+		app.tune.hurt = 0.3
+		app._apply_tune()
+		await _wait(0.4)
+		await _shot("start%d" % cls)
+		app.turbo = 3
+		var n := 0
+		while app.sim != null and app.page == "" and n < 40:
+			await _wait(1.0)
+			n += 1
+			if n % 3 == 1 and n < 16:
+				app.turbo = 1
+				await _wait(0.15)
+				await _shot("fight%d_%02d" % [cls, n])
+				app.turbo = 3
+		await _wait(1.0)
+		app.turbo = 1
+		print("demo hero %d: page %s, kills %d, gold %d, step %.2f ms" % [cls, app.page, app.sim.kills, app.sim.gold, app.hud.step_ms])
+		await _shot("end%d" % cls)
+		app.bot = null
+		app.show_main()
+		await _wait(0.3)

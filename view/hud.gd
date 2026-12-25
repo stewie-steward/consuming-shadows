@@ -1,0 +1,150 @@
+extends Control
+## What lies over the level: life, gold, goal, small map, numbers that fly up, messages and the first hints.
+const Look := preload("res://view/look.gd")
+const Sim := preload("res://rules/sim.gd")
+const Map := preload("res://rules/map.gd")
+
+var app
+var world
+var show_fps := false
+var step_ms := 0.0
+var _numbers: Array = []                 ## [world x, world y, text, age, colour, size]
+var _messages: Array = []                ## [text, age, colour]
+var _seen: Image
+var _seen_tex: ImageTexture
+var _seen_at := Vector2i(-1, -1)
+var _hurt := 0.0
+var _age := 0.0
+
+
+func _ready() -> void:
+	size = Vector2(1920, 1080)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+
+func start() -> void:
+	_numbers.clear()
+	_messages.clear()
+	_seen = Image.create_empty(Map.W, Map.H, false, Image.FORMAT_RGBA8)
+	_seen_tex = ImageTexture.create_from_image(_seen)
+	_seen_at = Vector2i(-1, -1)
+	_age = 0.0
+	_hurt = 0.0
+
+
+func say(text: String, col := Look.TEXT) -> void:
+	_messages.append([text, 0.0, col])
+	if _messages.size() > 4:
+		_messages.pop_front()
+
+
+func event(e: Array) -> void:
+	match str(e[0]):
+		"hit":
+			if _numbers.size() < 40:
+				_numbers.append([e[1], e[2], str(e[3]), 0.0, Look.TEXT, 30])
+		"hurt":
+			_hurt = 1.0
+			_numbers.append([e[1], e[2], str(e[3]), 0.0, Look.DANGER, 40])
+		"gold":
+			if int(e[3]) > 0:
+				_numbers.append([e[1], e[2], "+%d" % int(e[3]), 0.0, Look.GOLD, 30])
+		"take":
+			say("Found: %s" % e[4], Look.RANK_COLORS[int(e[3])])
+		"parry":
+			_numbers.append([e[1], e[2], "PARRY", 0.0, Look.ACCENT, 40])
+		"lit":
+			say("The lantern burns. The colour is back.", Look.GOLD)
+
+
+func _reveal(sim: Sim) -> void:
+	var at := Vector2i(int(sim.x), int(sim.y))
+	if at == _seen_at:
+		return
+	_seen_at = at
+	for y in range(maxi(0, at.y - 9), mini(Map.H, at.y + 10)):
+		for x in range(maxi(0, at.x - 11), mini(Map.W, at.x + 12)):
+			if sim.map.open_cell(x, y):
+				_seen.set_pixel(x, y, Color(Look.MUTED, 0.75))
+	_seen_tex.update(_seen)
+
+
+func _process(dt: float) -> void:
+	visible = app.sim != null and app.page != "main"
+	if not visible:
+		return
+	if app.playing():
+		_age += dt
+		_hurt = maxf(0.0, _hurt - dt * 3.0)
+		for n: Array in _numbers:
+			n[3] += dt
+		for m: Array in _messages:
+			m[1] += dt
+		_numbers = _numbers.filter(func(n: Array) -> bool: return n[3] < 0.7)
+		_messages = _messages.filter(func(m: Array) -> bool: return m[1] < 4.0)
+		_reveal(app.sim)
+	queue_redraw()
+
+
+func _bar(r: Rect2, part: float, col: Color) -> void:
+	Look.panel(self, r, Color(Look.BG2, 0.75), Color(Look.LINE, 0.7), 2.0, 10.0)
+	if part > 0.0:
+		var inner := r.grow(-5.0)
+		draw_rect(Rect2(inner.position, Vector2(inner.size.x * clampf(part, 0.0, 1.0), inner.size.y)), col)
+
+
+func _draw() -> void:
+	if app.sim == null:
+		return
+	var sim: Sim = app.sim
+	var touch: bool = app.touch.enabled
+	if _hurt > 0.0 and not app.cfg.v.calm:
+		draw_rect(Rect2(0, 0, 1920, 1080), Color(Look.DANGER, _hurt * 0.55), false, 18.0)
+	for n: Array in _numbers:
+		var p: Vector2 = world.camera.unproject_position(Vector3(n[0], 1.6 + float(n[3]) * 1.4, n[1]))
+		Look.text(self, p, n[2], n[5], Color(n[4], 1.0 - float(n[3]) / 0.7 * 0.7), 1)
+
+	_bar(Rect2(30, 26, 460, 40), sim.hp / sim.max_hp, Color("d8404a"))
+	Look.text(self, Vector2(260, 56), "%d / %d" % [ceili(sim.hp), int(sim.max_hp)], 28, Look.TEXT, 1)
+	Look.text(self, Vector2(30, 108), "GOLD %d" % sim.gold, 32, Look.GOLD)
+	Look.text(self, Vector2(230, 108), "TEA %d" % sim.teas, 32, Look.OK)
+	if not sim.bag.is_empty():
+		Look.text(self, Vector2(370, 108), "BAG %d" % sim.bag.size(), 32, Look.ACCENT)
+
+	var goal := "Cut down the guards at the lantern: %d left" % sim.guards
+	if sim.guards <= 0:
+		goal = "Stand by the lantern"
+	Look.text(self, Vector2(960, 46), "PROVINCE %d" % sim.depth, 30, Look.ACCENT, 1)
+	Look.text(self, Vector2(960, 84), goal, 28, Look.TEXT, 1)
+	if sim.lantern > 0.0 and not sim.lit:
+		_bar(Rect2(810, 100, 300, 24), sim.lantern, Look.GOLD)
+
+	# small map with the way to the lantern
+	var mr := Rect2(30, 130, Map.W * 2.6, Map.H * 2.6)
+	if touch:
+		mr = Rect2(30, 130, Map.W * 2.2, Map.H * 2.2)
+	draw_rect(mr, Color(Look.BG2, 0.45))
+	draw_texture_rect(_seen_tex, mr, false)
+	var s := mr.size.x / Map.W
+	draw_circle(mr.position + Vector2(sim.map.end_x, sim.map.end_y) * s, 6.0, Look.GOLD)
+	draw_circle(mr.position + Vector2(sim.x, sim.y) * s, 5.0, Look.DANGER)
+
+	if not touch:
+		var names := ["Block", "Dash", "Whirl"] if sim.cls == Sim.SAMURAI else ["Volley", "Rain", "Snare"]
+		var slots := [["Right click", names[0], sim.cd_alt], ["1", names[1], sim.cd_skill1], ["2", names[2], sim.cd_skill2], ["Space", "Dodge", sim.cd_dodge]]
+		for i in slots.size():
+			var r := Rect2(570 + i * 200, 990, 180, 64)
+			var ready_: bool = float(slots[i][2]) <= 0.0
+			Look.panel(self, r, Color(Look.BG1, 0.8), Color(Look.ACCENT if ready_ else Look.MUTED, 0.8), 2.0, 10.0)
+			Look.text(self, r.position + Vector2(90, 28), slots[i][1] if ready_ else "%.1f" % slots[i][2], 26, Look.TEXT if ready_ else Look.MUTED, 1)
+			Look.text(self, r.position + Vector2(90, 54), slots[i][0], 20, Look.MUTED, 1)
+
+	for i in _messages.size():
+		var m: Array = _messages[i]
+		Look.text(self, Vector2(960, 190 + i * 42), m[0], 32, Color(m[2], clampf(4.0 - float(m[1]), 0.0, 1.0)), 1)
+
+	if _age < 14.0 and sim.depth == 1:
+		var line := "Left thumb: walk.   ATTACK: hold it. The game aims for you." if touch else "WASD or click to walk.   Click an enemy (or hold Shift) to attack.   I: bag"
+		Look.text(self, Vector2(960, 330 if touch else 950), line, 30, Color(Look.TEXT, clampf(14.0 - _age, 0.0, 1.0)), 1)
+	if show_fps:
+		Look.text(self, Vector2(1890, 46), "%d fps   step %.2f ms   foes %d" % [Engine.get_frames_per_second(), step_ms, sim.mobs.size()], 24, Look.OK, 2)

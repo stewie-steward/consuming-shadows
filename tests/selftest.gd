@@ -1,0 +1,60 @@
+extends RefCounted
+## Rule tests without a picture: every map has a way through, the same orders give the same hash,
+## and a simple player can finish a province with both heroes.
+const Sim := preload("res://rules/sim.gd")
+const Map := preload("res://rules/map.gd")
+const Rng := preload("res://rules/rng.gd")
+const Bot := preload("res://tests/bot.gd")
+
+
+static func _play(seed_value: int, cls: int, steps: int, mercy: bool) -> Sim:
+	var sim := Sim.new()
+	sim.setup(seed_value, cls)
+	if mercy:
+		sim.tune_hurt = 0.3
+	var bot := Bot.new()
+	for i in steps:
+		if sim.lit or sim.dead:
+			break
+		sim.step(bot.order(sim))
+	return sim
+
+
+static func run(matches: int) -> bool:
+	var ok := true
+	for s in 200:
+		var map := Map.new()
+		map.build(Rng.new(s * 7919 + 1))
+		var flow := map.flow(int(map.start_x), int(map.start_y))
+		for room: Array in map.rooms:
+			if flow[int(room[1]) * Map.W + int(room[0])] < 0:
+				print("FAIL map %d: a room cannot be reached" % s)
+				ok = false
+	print("SELFTEST maps 200 checked")
+	for cls in 2:
+		var a := _play(11, cls, 3600, false)
+		var b := _play(11, cls, 3600, false)
+		if a.state_hash() != b.state_hash():
+			print("FAIL same orders, other state (hero %d)" % cls)
+			ok = false
+		print("SELFTEST hash hero %d: %d (kills %d, tick %d)" % [cls, a.state_hash(), a.kills, a.tick])
+		var won := 0
+		var lost := 0
+		var ticks := 0
+		var usec := Time.get_ticks_usec()
+		var steps := 0
+		for i in matches:
+			var sim := _play(100 + i, cls, 36000, false)
+			steps += sim.tick
+			if sim.lit:
+				won += 1
+				ticks += sim.tick
+			elif sim.dead:
+				lost += 1
+		var mean := (Time.get_ticks_usec() - usec) / 1000.0 / maxi(1, steps)
+		print("SELFTEST hero %d: %d provinces, won %d, died %d, stuck %d, mean %.0f s, step %.3f ms" % [cls, matches, won, lost, matches - won - lost, ticks * Sim.DT / maxi(1, won), mean])
+		if won == 0:
+			print("FAIL hero %d never wins" % cls)
+			ok = false
+	print("SELFTEST OK" if ok else "SELFTEST FAILED")
+	return ok
