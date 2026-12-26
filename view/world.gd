@@ -47,7 +47,6 @@ var _arrows: MultiMeshInstance3D
 var _spit: MultiMeshInstance3D
 var _gold: MultiMeshInstance3D
 var _loot: Array[Node3D] = []            ## dropped pieces: glow on the ground, beam of light, icon
-var _shrines: Array[Sprite3D] = []       ## one in every side chamber, lit when it is cleared
 var _lantern := Node3D.new()
 var _trader := Node3D.new()
 var _lantern_core: StandardMaterial3D
@@ -349,7 +348,6 @@ func start(s: Sim) -> void:
 	_fx.clear()
 	_build_hero()
 	_build_level()
-	_build_shrines()
 	_lantern.position = Vector3(s.map.end_x, 0, s.map.end_y - 0.9)
 	_trader.visible = s.has_trader
 	_trader.position = Vector3(s.trader_x, 0, s.trader_y)
@@ -526,25 +524,6 @@ func _draw_things() -> void:
 	_gold.multimesh.visible_instance_count = g
 	for i in range(b, _loot.size()):
 		_loot[i].visible = false
-	for i in mini(_shrines.size(), sim.chambers.size()):
-		_shrines[i].modulate = Color(2.0, 1.7, 1.1) if sim.chambers[i][2] == 0 else Color(0.6, 0.45, 0.95)
-
-
-func _build_shrines() -> void:
-	for s in _shrines:
-		s.queue_free()
-	_shrines.clear()
-	for c: Array in sim.chambers:
-		var s := Sprite3D.new()
-		s.texture = load("res://art/toro.webp")
-		s.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		s.shaded = false
-		s.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
-		s.pixel_size = 1.6 / s.texture.get_height()
-		s.offset = Vector2(0, s.texture.get_height() * 0.47)
-		s.position = Vector3(c[0], 0.0, c[1])
-		add_child(s)
-		_shrines.append(s)
 
 
 # ---------------------------------------------------------------- short-lived effects
@@ -610,8 +589,6 @@ func event(e: Array) -> void:
 			_fx_mesh(_arc(0.1, 0.9, PI), Color(0.8, 0.7, 1.0, 0.7), Vector3(e[1], 0.2, e[2]), 0.3, 0.8)
 		"reflect":
 			_fx_mesh(_arc(0.2, float(e[3]), PI), Color(0.75, 0.5, 1.0, 0.75), Vector3(e[1], 0.5, e[2]), 0.3, 0.4)
-		"chamber":
-			_fx_mesh(_arc(0.8, 1.3, PI), Color(0.5, 1.0, 0.8, 0.75), Vector3(e[1], 0.2, e[2]), 1.0, 3.0)
 		"thorns":
 			_fx_mesh(_arc(float(e[3]) - 0.25, float(e[3]), PI), Color(0.45, 1.0, 0.6, 0.55), Vector3(e[1], 0.12, e[2]), 0.3, 0.1)
 		"level":

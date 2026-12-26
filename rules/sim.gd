@@ -154,8 +154,6 @@ var _flow_cell := -1
 var _goto_flow := PackedInt32Array()
 var _goto_cell := -1
 var _guard_ids := {}
-var chambers: Array = []                 ## side chambers: [x, y, creatures left]; clearing one gives experience
-var _chamber_of := {}                    ## mob id -> chamber
 var _next_mob := 1
 
 
@@ -275,17 +273,12 @@ func _populate() -> void:
 			n = 6 + rng.below(4) + mini(depth, 8)
 		if zone == Map.BAMBOO:
 			n = n * 4 / 5                    # more rooms in the grove, fewer in each
-		var first := _next_mob
 		for i in n:
 			_spawn(_pick(), room, reach)
 		if zone == Map.VOID and kind == 3:
 			_spawn(ECLIPSE, room, reach)
 		elif kind == 3 or (kind == 2 and rng.below(2) == 0):
 			_spawn(BRUTE, room, reach)
-		if kind == 2 and _next_mob > first:
-			for id in range(first, _next_mob):
-				_chamber_of[id] = chambers.size()
-			chambers.append([int(room[0]) + 0.5, int(room[1]) + 0.5, _next_mob - first])
 
 
 func _pick() -> int:
@@ -797,15 +790,6 @@ func _die(m: Mob) -> void:
 	var back := 2.0 * rank("leech") + (3.0 if has_power("maple") else 0.0)
 	if back > 0.0 and not dead:
 		hp = minf(max_hp, hp + back)
-	if _chamber_of.has(m.id):
-		var c: Array = chambers[_chamber_of[m.id]]
-		_chamber_of.erase(m.id)
-		c[2] -= 1
-		if c[2] == 0:
-			var bonus := 30 + 15 * depth
-			events.append(["chamber", c[0], c[1], bonus, 0])
-			_gain(bonus)
-			drops.append([m.x, m.y, 8 + 4 * depth, null])
 
 
 func _gain(amount: int) -> void:

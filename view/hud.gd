@@ -51,8 +51,6 @@ func event(e: Array) -> void:
 				_numbers.append([e[1], e[2], "+%d" % int(e[3]), 0.0, Look.GOLD, 30])
 		"take":
 			say("Found: %s" % e[4], Look.RANK_COLORS[int(e[3])])
-		"chamber":
-			say("The side chamber is free  -  +%d experience" % int(e[3]), Look.OK)
 		"parry":
 			_numbers.append([e[1], e[2], "PARRY", 0.0, Look.ACCENT, 40])
 		"level":
@@ -139,9 +137,6 @@ func _draw() -> void:
 	var s := mr.size.x / Map.W
 	draw_circle(mr.position + Vector2(sim.map.end_x, sim.map.end_y) * s, 6.0, Look.GOLD)
 	draw_circle(mr.position + Vector2(sim.x, sim.y) * s, 5.0, Look.DANGER)
-	for c: Array in sim.chambers:             # a side chamber still to be cleared
-		if c[2] > 0:
-			draw_arc(mr.position + Vector2(c[0], c[1]) * s, 5.0, 0.0, TAU, 12, Look.VOID, 2.0)
 	if sim.has_trader:
 		draw_circle(mr.position + Vector2(sim.trader_x, sim.trader_y) * s, 4.0, Look.OK)
 	if sim.at_trader() and not touch:

@@ -13,7 +13,7 @@ This is an early test version. Two themes in Settings: Samurai (painted) and Ret
 - A trader waits at the start of the province after each Void. He sells gear, unseen pieces and tea for gold.
 - Find the lantern, cut down its guards and stand beside it: it lights again and the colour returns.
 - The Unlit leave gold and gear. Gear in four ranks changes your damage, life, speed, critical hits and skills; thirteen named pieces change how you fight. Armour thorns hurt whoever hits you up close; magic reflection hurts whoever hits you from afar.
-- Side chambers off the path: clear one for extra experience.
+- Side chambers off the path hold more of the Unlit.
 - A creature that swells and glows red is about to strike.
 - If you fall you try the province again. You lose a fifth of your gold and keep your gear.
 - Your run is kept at the start of every province.
