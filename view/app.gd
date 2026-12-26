@@ -7,7 +7,7 @@ const Map := preload("res://rules/map.gd")
 const Look := preload("res://view/look.gd")
 const World := preload("res://view/world.gd")
 const Painted := preload("res://view/painted.gd")
-const THEMES := {"samurai": "Samurai (painted)", "retro": "Retro"}
+const THEMES := {"samurai": "FUTURE SAMURAI", "retro": "RETRO"}
 const Hud := preload("res://view/hud.gd")
 const Touch := preload("res://view/touch.gd")
 const Controls := preload("res://view/controls.gd")
@@ -132,7 +132,9 @@ func _entries() -> Dictionary:
 		"check_code": _check_code,
 		"watch": _watch_text,
 		"entry_text": func(e: Dictionary) -> String: return "%s, PROVINCE %d%s" % [str(e.get("hero", "")), int(e.get("province", 1)), "" if str(e.get("diff", "")) == "normal" else ", TUNED"],
-		"themes": ["FUTURE SAMURAI"],
+		"themes": THEMES.values(),
+		"theme": func() -> int: return THEMES.keys().find(cfg.v.theme),
+		"set_theme": _set_theme,
 		"audio": true,
 		"music": false,
 		"wipe": _wipe,
@@ -218,12 +220,6 @@ func _game_rows(_menu: Menu) -> void:
 		tune.speed = menu.items[n].value
 		cfg.v.speed = tune.speed
 		_save_settings(), "100% is normal. Lower is easier: everything slows down together.")
-	var names: Array = THEMES.values()
-	var m := menu.items.size()
-	menu.choice("LOOK", ["PAINTED", "RETRO"], THEMES.keys().find(cfg.v.theme), func() -> void:
-		cfg.v.theme = THEMES.keys()[menu.items[m].index]
-		_save_settings()
-		_make_world(), names)
 
 
 func _general_rows(_menu: Menu) -> void:
@@ -301,6 +297,12 @@ func _end_replay() -> void:
 	replay = null
 	sim = null
 	show_main()
+
+
+func _set_theme(i: int) -> void:
+	cfg.v.theme = THEMES.keys()[i]
+	_save_settings()
+	_make_world()
 
 
 ## the theme changes what is shown, never the rules
@@ -860,7 +862,7 @@ func show_sheet(back: Callable) -> void:
 	var sheet := _sheet_node
 	var painted := Assets.entries()
 	var plain: Array = []                    ## retro: built when first asked for
-	sheet.themes = ["PAINTED", "RETRO"]
+	sheet.themes = THEMES.values()
 	sheet.set_theme = func(i: int) -> void:
 		if i == 1 and plain.is_empty():
 			plain.append_array(Assets.retro(sheet))
