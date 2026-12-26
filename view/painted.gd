@@ -94,7 +94,7 @@ void vertex() {
 void fragment() {
 	vec4 c = texture(tex, UV);
 	if (c.a < 0.5) discard;
-	ALBEDO = lit(c.rgb);
+	ALBEDO = lit(c.rgb) * mix(0.4, 1.0, smoothstep(0.0, 0.24, 1.0 - UV.y));       // darker towards the foot
 }
 """
 
@@ -106,6 +106,9 @@ var _scenery: Array[Node] = []
 var _figure: Sprite3D
 var _pool: Array[Sprite3D] = []
 var _shadows: MultiMeshInstance3D
+var _disc_mesh: PlaneMesh
+var _disc_mat: StandardMaterial3D
+var _brush_tex: ImageTexture
 var _lantern_card: Sprite3D
 var _attack := 0.0
 var _away := false
@@ -139,6 +142,8 @@ func _ready() -> void:
 	m.albedo_texture = shade
 	m.vertex_color_use_as_albedo = true
 	_shadows = _multi(disc, m, POOL + 1, true)
+	_disc_mesh = disc
+	_disc_mat = m
 	for c in _lantern.get_children():
 		if c is MeshInstance3D:
 			c.visible = false
@@ -306,6 +311,7 @@ func _build_level() -> void:
 	node.mesh = st.commit()
 	node.material_override = _ground_mat()
 	ground.add_child(node)
+	_scenery_shadows(spots)
 	for kind: String in spots:
 		var list: Array = spots[kind]
 		if list.is_empty():
@@ -327,6 +333,55 @@ func _build_level() -> void:
 			var side := -1.0 if i % 2 == 0 else 1.0
 			card.multimesh.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(tall * side, tall, tall)), list[i][0]))
 		_scenery.append(card)
+
+
+## one soft shadow under every standing thing
+func _scenery_shadows(spots: Dictionary) -> void:
+	var list: Array = []
+	for kind: String in spots:
+		var v: Array = _info[kind]
+		var wide := float(v[0]) / float(v[1])
+		for spot: Array in spots[kind]:
+			list.append([spot[0], float(spot[1]) * wide * 0.55])
+	if list.is_empty():
+		return
+	var node := _multi(_disc_mesh, _disc_mat, list.size(), true)
+	node.multimesh.visible_instance_count = list.size()
+	for i in list.size():
+		var r: float = list[i][1]
+		var at: Vector3 = list[i][0]
+		node.multimesh.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(r, 1, r * 0.55)), at + Vector3(0, 0.015, 0)))
+		node.multimesh.set_instance_color(i, Color(1, 1, 1, 0.85))
+	_scenery.append(node)
+
+
+## rings and cuts look brushed on: soft at both edges, with streaks along the stroke
+func _fx_mesh(mesh: Mesh, color: Color, at: Vector3, life: float, grow: float, turn := 0.0) -> void:
+	var before := _fx.size()
+	super._fx_mesh(mesh, color, at, life, grow, turn)
+	if mesh is ArrayMesh and _fx.size() > before:
+		var m: StandardMaterial3D = _fx.back()[1]
+		m.albedo_texture = _brush()
+
+
+func _brush() -> ImageTexture:
+	if _brush_tex != null:
+		return _brush_tex
+	var noise := FastNoiseLite.new()
+	noise.seed = 7
+	noise.frequency = 1.0
+	var img := Image.create(256, 64, false, Image.FORMAT_RGBA8)
+	for y in 64:
+		var v := y / 63.0
+		var edge := smoothstep(0.0, 0.12, v) * (1.0 - smoothstep(0.35, 1.0, v))       # bright near the outer edge
+		for x in 256:
+			var u := x / 255.0
+			var ends := smoothstep(0.0, 0.14, u) * (1.0 - smoothstep(0.86, 1.0, u))
+			var streak := 0.55 + 0.75 * noise.get_noise_2d(u * 5.0, v * 17.0) + 0.3 * noise.get_noise_2d(u * 23.0, v * 41.0)
+			img.set_pixel(x, y, Color(1, 1, 1, clampf(edge * ends * streak * 1.5, 0.0, 1.0)))
+	img.generate_mipmaps()
+	_brush_tex = ImageTexture.create_from_image(img)
+	return _brush_tex
 
 
 func _paint() -> void:
@@ -451,17 +506,23 @@ func _smoke(at: Vector3, color: Color, size: float, life: float) -> void:
 	_fx.append([node, m, 0.0, life, 1.2, color.a])
 
 
-var _white: GradientTexture2D
+var _white: ImageTexture
 
 
-func _white_puff() -> GradientTexture2D:
+## a ragged puff of smoke, not a round dot
+func _white_puff() -> ImageTexture:
 	if _white == null:
-		var g := Gradient.new()
-		g.colors = PackedColorArray([Color(1, 1, 1, 1), Color(1, 1, 1, 0.8), Color(1, 1, 1, 0)])
-		g.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
-		_white = GradientTexture2D.new()
-		_white.gradient = g
-		_white.fill = GradientTexture2D.FILL_RADIAL
-		_white.fill_from = Vector2(0.5, 0.5)
-		_white.fill_to = Vector2(0.5, 0.0)
+		var noise := FastNoiseLite.new()
+		noise.seed = 3
+		noise.frequency = 0.045
+		noise.fractal_octaves = 4
+		var img := Image.create(96, 96, false, Image.FORMAT_RGBA8)
+		for y in 96:
+			for x in 96:
+				var d := Vector2(x - 47.5, y - 47.5).length() / 47.5
+				var ragged := d + noise.get_noise_2d(x, y) * 0.55
+				var a := (1.0 - smoothstep(0.35, 0.95, ragged)) * (1.0 - smoothstep(0.85, 1.0, d))
+				img.set_pixel(x, y, Color(1, 1, 1, a))
+		img.generate_mipmaps()
+		_white = ImageTexture.create_from_image(img)
 	return _white

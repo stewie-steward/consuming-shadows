@@ -544,14 +544,18 @@ func _fx_mesh(mesh: Mesh, color: Color, at: Vector3, life: float, grow: float, t
 ## a flat piece of a ring around the hero, pointing along -z
 func _arc(inner: float, outer: float, half: float) -> ArrayMesh:
 	var v := PackedVector3Array()
-	for i in 17:
-		var a := -half + 2.0 * half * i / 16.0
+	var uv := PackedVector2Array()                  ## along the arc, and from the outer to the inner edge
+	for i in 33:
+		var a := -half + 2.0 * half * i / 32.0
 		var d := Vector3(sin(a), 0, -cos(a))
 		v.append(d * outer)
 		v.append(d * inner)
+		uv.append(Vector2(i / 32.0, 0.0))
+		uv.append(Vector2(i / 32.0, 1.0))
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = v
+	arrays[Mesh.ARRAY_TEX_UV] = uv
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLE_STRIP, arrays)
 	return mesh
