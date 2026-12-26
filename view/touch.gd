@@ -27,7 +27,8 @@ var forced := false                      ## ?touch in the address or --touch: st
 var axis := Vector2.ZERO                 ## stick, -1 to 1, y down like the map
 var held := {}                           ## button name -> finger
 var tapped := {}                         ## pressed since the rules last looked
-var _stick_i := -1
+var _stick_on := false                   ## iOS finger ids can wrap to negative numbers: no id means "none"
+var _stick_i := 0
 var _stick_o := Vector2.ZERO
 var _stick_p := Vector2.ZERO
 
@@ -56,7 +57,7 @@ func _input(e: InputEvent) -> void:
 				_down(e.index, e.position)
 		else:
 			_up(e.index)
-	elif e is InputEventScreenDrag and live() and e.index == _stick_i:
+	elif e is InputEventScreenDrag and live() and _stick_on and e.index == _stick_i:
 		_stick_p = e.position
 		var d := _stick_p - _stick_o
 		if d.length() > R_STICK:
@@ -85,7 +86,8 @@ func _down(i: int, p: Vector2) -> void:
 	elif best != "":
 		held[best] = i
 		tapped[best] = true
-	elif p.x < 960.0 and _stick_i < 0:
+	elif p.x < 960.0:                    # the newest thumb takes the stick, so a lost release cannot block it
+		_stick_on = true
 		_stick_i = i
 		_stick_o = p
 		_stick_p = p
@@ -93,8 +95,8 @@ func _down(i: int, p: Vector2) -> void:
 
 
 func _up(i: int) -> void:
-	if i == _stick_i:
-		_stick_i = -1
+	if _stick_on and i == _stick_i:
+		_stick_on = false
 	for n: String in held.keys():
 		if held[n] == i:
 			held.erase(n)
@@ -102,7 +104,7 @@ func _up(i: int) -> void:
 
 
 func release() -> void:
-	_stick_i = -1
+	_stick_on = false
 	held.clear()
 	tapped.clear()
 	_refresh()
@@ -110,7 +112,7 @@ func release() -> void:
 
 func _refresh() -> void:
 	axis = Vector2.ZERO
-	if _stick_i >= 0:
+	if _stick_on:
 		axis = ((_stick_p - _stick_o) / R_STICK).limit_length(1.0)
 		if axis.length() < 0.12:
 			axis = Vector2.ZERO
@@ -118,7 +120,7 @@ func _refresh() -> void:
 
 func _process(_dt: float) -> void:
 	visible = live()
-	if not visible and (_stick_i >= 0 or not held.is_empty()):
+	if not visible and (_stick_on or not held.is_empty()):
 		release()
 	if visible:
 		queue_redraw()
@@ -129,11 +131,11 @@ func _draw() -> void:
 		return
 	var sim: Sim = app.sim
 	var base := Color(Look.BG2, 0.38)
-	var o := _stick_o if _stick_i >= 0 else REST_STICK
-	var k := o + (_stick_p - _stick_o).limit_length(R_STICK) if _stick_i >= 0 else REST_STICK
+	var o := _stick_o if _stick_on else REST_STICK
+	var k := o + (_stick_p - _stick_o).limit_length(R_STICK) if _stick_on else REST_STICK
 	draw_circle(o, R_STICK, base, true, -1.0, true)
-	draw_arc(o, R_STICK, 0.0, TAU, 64, Color(Look.ACCENT, 0.55 if _stick_i >= 0 else 0.28), 4.0, true)
-	draw_circle(k, 54.0, Color(Look.ACCENT, 0.55 if _stick_i >= 0 else 0.22), true, -1.0, true)
+	draw_arc(o, R_STICK, 0.0, TAU, 64, Color(Look.ACCENT, 0.55 if _stick_on else 0.28), 4.0, true)
+	draw_circle(k, 54.0, Color(Look.ACCENT, 0.55 if _stick_on else 0.22), true, -1.0, true)
 	var waits := {"attack": 0.0, "dodge": sim.cd_dodge / 0.9, "alt": sim.cd_alt / (1.4 if sim.cls == 0 else 3.0), "skill1": sim.cd_skill1 / (4.0 if sim.cls == 0 else 6.0), "skill2": sim.cd_skill2 / (7.0 if sim.cls == 0 else 8.0), "tea": 0.0}
 	for n: String in BUTTONS:
 		if n == "trade" and not sim.at_trader():
@@ -148,6 +150,9 @@ func _draw() -> void:
 		if wait > 0.0:
 			draw_arc(at, r - 9.0, -PI / 2, -PI / 2 + TAU * wait, 40, Color(Look.MUTED, 0.8), 10.0, true)
 		var label: String = NAMES[sim.cls].get(n, n.to_upper())
+		var picture := "a_" + str({"alt": "block" if sim.cls == 0 else "volley", "skill1": "dash" if sim.cls == 0 else "rain", "skill2": "whirl" if sim.cls == 0 else "snare", "attack": "attack_sam" if sim.cls == 0 else "attack_yum"}.get(n, n))
+		if n != "pause":
+			Look.round_icon(self, at, r - 12.0, picture, 0.35 if wait > 0.0 else (1.0 if on else 0.85))
 		if n == "tea":
 			label = "TEA %d" % sim.teas
 		if n == "skills" and sim.points() > 0:
@@ -157,4 +162,4 @@ func _draw() -> void:
 			draw_rect(Rect2(at + Vector2(-14, -18), Vector2(10, 36)), Color(Look.TEXT, 0.85))
 			draw_rect(Rect2(at + Vector2(4, -18), Vector2(10, 36)), Color(Look.TEXT, 0.85))
 		else:
-			Look.text(self, at + Vector2(0, 9), label, 36 if n == "attack" else 26, Color(Look.TEXT, 0.35 if wait > 0.0 else 0.9), 1, false)
+			Look.text(self, at + Vector2(0, r - 8.0), label, 30 if n == "attack" else 22, Color(Look.TEXT, 0.5 if wait > 0.0 else 1.0), 1)

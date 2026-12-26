@@ -3,6 +3,8 @@ extends Node
 ## --play=demo lets the test player fight and saves pictures.
 const Sim := preload("res://rules/sim.gd")
 const Bot := preload("res://tests/bot.gd")
+const Map := preload("res://rules/map.gd")
+const Loot := preload("res://rules/loot.gd")
 
 var app
 var mode := "input"
@@ -156,6 +158,14 @@ func _input_test() -> void:
 		await _shot("touch%d" % cls)
 		_finger(2, Vector2(1735, 885), false)
 		_finger(0, Vector2(150, 800), false)
+		var x1: float = app.sim.x
+		var y1: float = app.sim.y
+		_finger(-1837465, Vector2(300, 800), true)
+		await _wait(0.1)
+		_drag(-1837465, Vector2(450, 800))
+		await _wait(0.5)
+		_check(Vector2(app.sim.x, app.sim.y).distance_to(Vector2(x1, y1)) > 0.5, "hero %d walks with a negative finger id" % cls)
+		_finger(-1837465, Vector2(450, 800), false)
 		_finger(3, Vector2(1852, 140), true)
 		await _wait(0.2)
 		_finger(3, Vector2(1852, 140), false)
@@ -166,11 +176,11 @@ func _input_test() -> void:
 
 ## one picture of every zone with its creatures, then the trader and the skill tree
 func _zones() -> void:
-	for z in 6:
+	for z in Map.ZONE_NAMES.size():
 		var depth := 5 if z == 5 else 1
 		var found := false
 		for seed_ in range(1, 400):
-			for d in ([5] if z == 5 else [1, 2, 3, 4]):
+			for d in ([5] if z == 5 else [1, 2, 3, 4, 6, 7, 8]):
 				if Sim.zone_of(seed_, d) == z:
 					app._seed = seed_
 					depth = d
@@ -179,6 +189,7 @@ func _zones() -> void:
 			if found:
 				break
 		app._level(0, depth, {})
+		app._close()
 		var sim: Sim = app.sim
 		var n := 0
 		var kinds := {}
@@ -202,6 +213,24 @@ func _zones() -> void:
 					m.y = sim.y - 4.0
 					m.stun = 60.0
 					m.awake = true
+		if z == 6:
+			for m in sim.mobs:          # an empty yard, to see the ground and what lies on it
+				m.stun = 60.0
+				if absf(m.x - sim.x) < 8.0 and absf(m.y - sim.y) < 6.0:
+					m.x = -50.0
+			for i in 4:
+				var it := Loot.roll(sim.rng, 950 + i, 0, 3, 0.0)
+				it.rank = i
+				sim.drops.append([sim.x - 3.0 + i * 2.0, sim.y - 1.5, 0, it])
+			sim.drops.append([sim.x + 3.0, sim.y + 0.5, 12, null])
+			sim.drops.append([sim.x - 3.0, sim.y + 0.8, 12, null])
+		if z == 0:
+			for i in mini(6, sim.mobs.size()):
+				var m: Sim.Mob = sim.mobs[i]
+				m.kind = [1, 3, 5, 9, 10, 11][i]
+				m.x = sim.x + cos(i * TAU / 6.0 + 0.5) * 3.8
+				m.y = sim.y + sin(i * TAU / 6.0 + 0.5) * 3.0
+				m.stun = 60.0
 		await _wait(0.7)
 		await _shot("zone%d" % z)
 	app.fixed_seed = 12
@@ -214,9 +243,16 @@ func _zones() -> void:
 	app.show_skills()
 	await _wait(0.3)
 	await _shot("skills")
+	app.sim.bag.append(Loot.roll(app.sim.rng, 990, 0, 6, 1.0))
+	app.show_bag()
+	await _wait(0.3)
+	await _shot("bagfull")
 	app._close()
 	await _wait(0.6)
 	await _shot("trader")
+	app.touch.enabled = true
+	await _wait(0.4)
+	await _shot("touchui")
 
 
 ## pictures of a crowd around the hero, to judge the look

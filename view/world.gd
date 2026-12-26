@@ -3,10 +3,11 @@ extends Node3D
 const Sim := preload("res://rules/sim.gd")
 const Map := preload("res://rules/map.gd")
 const Look := preload("res://view/look.gd")
+const Loot := preload("res://rules/loot.gd")
 const MAX_MOBS := 400
-const BODY_SCALE := [0.34, 0.45, 0.42, 0.85, 0.28, 0.4, 0.8, 0.36, 1.2]
-const BODY_TALL := [0.75, 1.55, 1.25, 1.9, 0.6, 0.6, 1.8, 1.8, 3.0]
-const TARS := [Color("07050d"), Color("07050d"), Color("0b0718"), Color("0d0408"), Color("1a1040"), Color("100a10"), Color("170a26"), Color("05060c"), Color("020104")]
+const BODY_SCALE := [0.34, 0.45, 0.42, 0.85, 0.28, 0.4, 0.8, 0.36, 1.2, 0.55, 0.6, 0.3]
+const BODY_TALL := [0.75, 1.55, 1.25, 1.9, 0.6, 0.6, 1.8, 1.8, 3.0, 0.9, 1.6, 1.1]
+const TARS := [Color("07050d"), Color("07050d"), Color("0b0718"), Color("0d0408"), Color("1a1040"), Color("100a10"), Color("170a26"), Color("05060c"), Color("020104"), Color("1a0a0a"), Color("0a1418"), Color("05030a")]
 ## floor (three patches) and wall (two) for every zone
 const ZONE_FLOOR := [
 	[Color("6f7f3c"), Color("8a6a45"), Color("7b7a6c")],
@@ -15,6 +16,9 @@ const ZONE_FLOOR := [
 	[Color("6a625c"), Color("7d5b42"), Color("58544f")],
 	[Color("3f5a48"), Color("4a4430"), Color("2f4a4a")],
 	[Color("2a2140"), Color("1c1830"), Color("382a58")],
+	[Color("8a7a50"), Color("7b7a6c"), Color("9a8260")],
+	[Color("4a7a6a"), Color("7a6a3a"), Color("8a7a50")],
+	[Color("6a8a50"), Color("d8a8b0"), Color("b8b4ac")],
 ]
 const ZONE_WALL := [
 	[Color("2f6b45"), Color("8a3b28")],
@@ -23,6 +27,9 @@ const ZONE_WALL := [
 	[Color("3a2a24"), Color("5a3a28")],
 	[Color("2a4a34"), Color("22342c")],
 	[Color("3a1c70"), Color("140c28")],
+	[Color("8a5a30"), Color("4f7a3a")],
+	[Color("b8a040"), Color("6f8a3a")],
+	[Color("d890a8"), Color("a83c30")],
 ]
 
 var sim: Sim
@@ -39,7 +46,8 @@ var _embers: MultiMeshInstance3D
 var _arrows: MultiMeshInstance3D
 var _spit: MultiMeshInstance3D
 var _gold: MultiMeshInstance3D
-var _beams: MultiMeshInstance3D
+var _loot: Array[Node3D] = []            ## dropped pieces: glow on the ground, beam of light, icon
+var _shrines: Array[Sprite3D] = []       ## one in every side chamber, lit when it is cleared
 var _lantern := Node3D.new()
 var _trader := Node3D.new()
 var _lantern_core: StandardMaterial3D
@@ -96,16 +104,102 @@ func _ready() -> void:
 	_embers = _multi(ball, _glow(Color.WHITE), MAX_MOBS, true)
 	_arrows = _multi(_box(0.07, 0.07, 0.8), _glow(Color.WHITE), 120, true)
 	_spit = _multi(ball, _glow(Color.WHITE), 120, true)
-	var coin := CylinderMesh.new()
-	coin.top_radius = 0.16
-	coin.bottom_radius = 0.16
-	coin.height = 0.07
-	coin.radial_segments = 8
-	_gold = _multi(coin, _glow(Look.GOLD), 200, false)
-	_beams = _multi(_box(0.14, 1.8, 0.14), _glow(Color.WHITE), 60, true)
+	_gold = _multi(_flat_icon(0.62), _icon_mat("i_gold"), 200, false)
+	_build_loot()
 	_build_lantern()
 	_build_trader()
 	add_child(_trader)
+
+
+const BEAM := """shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
+uniform vec4 colour : source_color = vec4(1.0);
+uniform float moving = 1.0;
+void fragment() {
+	float side = 1.0 - abs(UV.x - 0.5) * 2.0;
+	float up = smoothstep(0.0, 0.85, UV.y);                       // 1 at the foot
+	float core = pow(side, 6.0);
+	float veil = pow(side, 2.0) * 0.45;
+	float wave = 1.0 + moving * 0.25 * sin(UV.y * 22.0 + TIME * 6.0) * (1.0 - core);
+	float spark = moving * step(0.985, fract(sin(floor(UV.x * 14.0) * 91.7) * 43.3 + UV.y * 1.7 + TIME * 0.6)) * side;
+	ALBEDO = mix(colour.rgb, vec3(1.0), core * up * 0.7);
+	ALPHA = clamp((core + veil * wave) * up + spark * up, 0.0, 1.0) * colour.a;
+}
+"""
+const RING := """shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never;
+uniform vec4 colour : source_color = vec4(1.0);
+uniform float moving = 1.0;
+void fragment() {
+	float d = length(UV - vec2(0.5)) * 2.0;
+	float glow = pow(max(0.0, 1.0 - d), 2.0);
+	float pulse = 0.78 + moving * 0.08 * sin(TIME * 4.0);
+	float ring = smoothstep(0.09, 0.0, abs(d - pulse)) * 0.8;
+	ALBEDO = colour.rgb;
+	ALPHA = clamp(glow + ring, 0.0, 1.0) * colour.a;
+}
+"""
+
+
+## the camera never turns, so a flat card tilted once faces it for good
+func _flat_icon(side: float) -> QuadMesh:
+	var q := QuadMesh.new()
+	q.size = Vector2(side, side)
+	q.center_offset = Vector3(0, side * 0.42, 0)
+	return q
+
+
+func _icon_mat(name_: String) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	m.alpha_scissor_threshold = 0.4
+	m.albedo_texture = Look.icon(name_)
+	return m
+
+
+func _shader_mat(code: String) -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = code
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	return m
+
+
+func _build_loot() -> void:
+	for i in 60:
+		var node := Node3D.new()
+		var ground := PlaneMesh.new()
+		ground.size = Vector2(1.7, 1.7)
+		_part(node, ground, _shader_mat(RING), Vector3(0, 0.05, 0))
+		var beam := QuadMesh.new()
+		beam.size = Vector2(0.9, 1.0)
+		beam.center_offset = Vector3(0, 0.5, 0)
+		_part(node, beam, _shader_mat(BEAM), Vector3(0, 0.05, -0.05))
+		var card := _part(node, _flat_icon(0.85), _icon_mat("i_charm"), Vector3(0, 0.08, 0.05))
+		card.rotation.x = -atan2(eye.y, eye.z) * 0.7
+		node.visible = false
+		add_child(node)
+		_loot.append(node)
+
+
+func _show_loot(node: Node3D, d: Array) -> void:
+	var it: Dictionary = d[3]
+	var rank := int(it.rank)
+	node.position = Vector3(d[0], 0.0, d[1])
+	node.visible = true
+	var col: Color = Look.RANK_COLORS[rank]
+	for i in 2:
+		var m: ShaderMaterial = (node.get_child(i) as MeshInstance3D).material_override
+		m.set_shader_parameter("colour", Color(col, 0.55 + 0.15 * rank))
+		m.set_shader_parameter("moving", 0.0 if calm else 1.0)
+	node.get_child(1).scale = Vector3(1.0 + 0.18 * rank, 2.6 + 0.7 * rank, 1.0)
+	var card: MeshInstance3D = node.get_child(2)
+	var icon := Look.icon(Loot.icon(it))
+	var mat: StandardMaterial3D = card.material_override
+	if mat.albedo_texture != icon:
+		mat.albedo_texture = icon
+	card.position.y = 0.1 + (0.0 if calm else sin(_time * 3.0 + float(it.id)) * 0.05)
 
 
 func _mat(c: Color) -> StandardMaterial3D:
@@ -255,6 +349,7 @@ func start(s: Sim) -> void:
 	_fx.clear()
 	_build_hero()
 	_build_level()
+	_build_shrines()
 	_lantern.position = Vector3(s.map.end_x, 0, s.map.end_y - 0.9)
 	_trader.visible = s.has_trader
 	_trader.position = Vector3(s.trader_x, 0, s.trader_y)
@@ -362,7 +457,7 @@ func update(dt: float) -> void:
 
 
 func _draw_mobs() -> void:
-	var counts := [0, 0, 0, 0, 0, 0, 0, 0, 0]
+	var counts := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 	var n := 0
 	for m in sim.mobs:
 		var k := m.kind
@@ -420,16 +515,36 @@ func _draw_things() -> void:
 	_spit.multimesh.visible_instance_count = s
 	var g := 0
 	var b := 0
+	var tilt := Basis(Vector3(1, 0, 0), -atan2(eye.y, eye.z) * 0.7)
 	for d: Array in sim.drops:
 		if d[3] == null and g < 200:
-			_gold.multimesh.set_instance_transform(g, Transform3D(Basis(Vector3(1, 0, 0), 0.5) * Basis(Vector3.UP, _time * 3.0), Vector3(d[0], 0.25, d[1])))
+			_gold.multimesh.set_instance_transform(g, Transform3D(tilt, Vector3(d[0], 0.06, d[1])))
 			g += 1
-		elif d[3] != null and b < 60:
-			_beams.multimesh.set_instance_transform(b, Transform3D(Basis(Vector3.UP, _time * 2.0), Vector3(d[0], 0.9 + sin(_time * 3.0) * 0.08, d[1])))
-			_beams.multimesh.set_instance_color(b, Look.RANK_COLORS[int(d[3].rank)])
+		elif d[3] != null and b < _loot.size():
+			_show_loot(_loot[b], d)
 			b += 1
 	_gold.multimesh.visible_instance_count = g
-	_beams.multimesh.visible_instance_count = b
+	for i in range(b, _loot.size()):
+		_loot[i].visible = false
+	for i in mini(_shrines.size(), sim.chambers.size()):
+		_shrines[i].modulate = Color(2.0, 1.7, 1.1) if sim.chambers[i][2] == 0 else Color(0.6, 0.45, 0.95)
+
+
+func _build_shrines() -> void:
+	for s in _shrines:
+		s.queue_free()
+	_shrines.clear()
+	for c: Array in sim.chambers:
+		var s := Sprite3D.new()
+		s.texture = load("res://art/toro.webp")
+		s.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		s.shaded = false
+		s.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+		s.pixel_size = 1.6 / s.texture.get_height()
+		s.offset = Vector2(0, s.texture.get_height() * 0.47)
+		s.position = Vector3(c[0], 0.0, c[1])
+		add_child(s)
+		_shrines.append(s)
 
 
 # ---------------------------------------------------------------- short-lived effects
@@ -493,6 +608,10 @@ func event(e: Array) -> void:
 			_fx_mesh(_arc(0.3, float(e[3]), PI), Color(0.45, 0.15, 0.7, 0.7), Vector3(e[1], 0.15, e[2]), 0.5, 0.4)
 		"blink":
 			_fx_mesh(_arc(0.1, 0.9, PI), Color(0.8, 0.7, 1.0, 0.7), Vector3(e[1], 0.2, e[2]), 0.3, 0.8)
+		"reflect":
+			_fx_mesh(_arc(0.2, float(e[3]), PI), Color(0.75, 0.5, 1.0, 0.75), Vector3(e[1], 0.5, e[2]), 0.3, 0.4)
+		"chamber":
+			_fx_mesh(_arc(0.8, 1.3, PI), Color(0.5, 1.0, 0.8, 0.75), Vector3(e[1], 0.2, e[2]), 1.0, 3.0)
 		"thorns":
 			_fx_mesh(_arc(float(e[3]) - 0.25, float(e[3]), PI), Color(0.45, 1.0, 0.6, 0.55), Vector3(e[1], 0.12, e[2]), 0.3, 0.1)
 		"level":

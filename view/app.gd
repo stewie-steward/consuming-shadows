@@ -212,8 +212,11 @@ func show_skills() -> void:
 		var up := Skills.above(sim.cls, s)
 		var line: String = s.text if open else "first learn: %s" % up.name
 		var b := _button(lists[s.col], "%s   %d/%d\n%s" % [s.name, have, s.max, line], func() -> void: _act("learn", id, show_skills))
-		b.custom_minimum_size.y = 142
-		b.add_theme_font_size_override("font_size", 30)
+		b.custom_minimum_size.y = 118
+		b.add_theme_font_size_override("font_size", 25)
+		b.icon = Look.icon("s_" + id)
+		b.expand_icon = true
+		b.add_theme_constant_override("icon_max_width", 88)
 		b.disabled = p <= 0 or not open or have >= int(s.max)
 		if have > 0:
 			b.add_theme_stylebox_override("disabled", _style(Look.BG0, Look.OK, 3))
@@ -241,6 +244,7 @@ func show_shop() -> void:
 	for it: Dictionary in sim.shop:
 		var line := HBoxContainer.new()
 		list.add_child(line)
+		_item_picture(line, it, 92)
 		var worn := ""
 		if sim.gear.has(it.slot):
 			worn = "     now: %s" % Loot.describe(sim.gear[it.slot])
@@ -310,7 +314,7 @@ func saved_run() -> Dictionary:
 		return {}
 	var f := FileAccess.open("user://run.sav", FileAccess.READ)
 	var v: Variant = f.get_var() if f != null else null
-	if v is Dictionary and v.get("version") in ["0.1", Look.VERSION]:
+	if v is Dictionary and v.get("version") in ["0.1", "0.2", Look.VERSION]:
 		return v
 	return {}
 
@@ -513,14 +517,23 @@ func show_bag() -> void:
 		return
 	var box := _open("bag", "BAG  -  %d GOLD" % sim.gold, 1500.0, 0.92)
 	get_tree().paused = true
-	var worn: Array[String] = []
+	_label(box, "You wear" if not sim.gear.is_empty() else "You wear nothing yet", 24, Look.MUTED)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 20)
+	box.add_child(grid)
 	for slot in Loot.SLOTS:
 		if sim.gear.has(slot):
 			var it: Dictionary = sim.gear[slot]
-			worn.append("%s: %s (%s)" % [slot, it.name, Loot.describe(it)])
-	_label(box, "You wear\n" + ("\n".join(worn) if not worn.is_empty() else "nothing yet"), 24, Look.MUTED)
+			var cell := HBoxContainer.new()
+			cell.custom_minimum_size.x = 730
+			grid.add_child(cell)
+			_item_picture(cell, it, 72)
+			var w := _label(cell, "%s\n%s" % [it.name, Loot.describe(it)], 20, Look.RANK_COLORS[it.rank])
+			w.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			w.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size.y = 380
+	scroll.custom_minimum_size.y = 340
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	box.add_child(scroll)
 	var list := VBoxContainer.new()
@@ -531,6 +544,7 @@ func show_bag() -> void:
 	for it: Dictionary in items:
 		var line := HBoxContainer.new()
 		list.add_child(line)
+		_item_picture(line, it, 92)
 		var l := _label(line, "%s  [%s %s]\n%s" % [it.name, Loot.RANKS[it.rank], it.slot, Loot.describe(it)], 24, Look.RANK_COLORS[it.rank])
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -545,6 +559,22 @@ func show_bag() -> void:
 	box.add_child(row)
 	_button(row, "WEAR THE BEST", func() -> void: _bag_action("best", true)).custom_minimum_size.x = 420
 	_button(row, "GO ON", _resume, true).custom_minimum_size.x = 420
+
+
+## the item's icon in a frame of its rank colour
+func _item_picture(box: Container, it: Dictionary, side: int) -> void:
+	var frame := PanelContainer.new()
+	var style := _style(Look.BG1, Look.RANK_COLORS[int(it.rank)], 3)
+	style.set_content_margin_all(4)
+	frame.add_theme_stylebox_override("panel", style)
+	frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var picture := TextureRect.new()
+	picture.texture = Look.icon(Loot.icon(it))
+	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	picture.custom_minimum_size = Vector2(side, side)
+	frame.add_child(picture)
+	box.add_child(frame)
 
 
 func show_cleared() -> void:

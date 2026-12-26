@@ -1,7 +1,7 @@
 extends RefCounted
 ## Title, colours and small helpers of the picture.
 const TITLE := "Consuming Shadows"       ## the only place for the name of the game
-const VERSION := "0.2"
+const VERSION := "0.3"
 
 const BG0 := Color("0c3a44")
 const BG1 := Color("06222a")
@@ -24,6 +24,27 @@ static func setup() -> void:
 	font.base_font = ThemeDB.fallback_font
 	font.variation_embolden = 0.7
 	font.spacing_glyph = 1
+
+
+static var _icons := {}
+
+
+## a painted icon from art/icons; kept, because a picture drawn by hand is gone without an owner
+static func icon(name_: String) -> Texture2D:
+	if not _icons.has(name_):
+		_icons[name_] = load("res://art/icons/%s.webp" % name_)
+	return _icons[name_]
+
+
+## a square icon cut to a circle
+static func round_icon(ci: CanvasItem, at: Vector2, r: float, name_: String, light := 1.0) -> void:
+	var pts := PackedVector2Array()
+	var uvs := PackedVector2Array()
+	for i in 32:
+		var d := Vector2.from_angle(TAU * i / 32.0)
+		pts.append(at + d * r)
+		uvs.append(Vector2(0.5, 0.5) + d * 0.5)
+	ci.draw_colored_polygon(pts, Color(light, light, light), uvs, icon(name_))
 
 
 ## one line of text. align: 0 left, 1 centre, 2 right; at = that point of the base line

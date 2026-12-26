@@ -24,13 +24,13 @@ static func run(matches: int) -> bool:
 	var ok := true
 	for s in 600:
 		var map := Map.new()
-		map.build(Rng.new(s * 7919 + 1), s % 6)
+		map.build(Rng.new(s * 7919 + 1), s % 9)
 		var flow := map.flow(int(map.start_x), int(map.start_y))
 		for room: Array in map.rooms:
 			if flow[int(room[1]) * Map.W + int(room[0])] < 0:
 				print("FAIL map %d: a room cannot be reached" % s)
 				ok = false
-	print("SELFTEST maps 600 checked, 100 of every zone")
+	print("SELFTEST maps 600 checked over 9 zones")
 	for cls in 2:
 		var a := _play(11, cls, 3600, false)
 		var b := _play(11, cls, 3600, false)

@@ -51,6 +51,8 @@ func event(e: Array) -> void:
 				_numbers.append([e[1], e[2], "+%d" % int(e[3]), 0.0, Look.GOLD, 30])
 		"take":
 			say("Found: %s" % e[4], Look.RANK_COLORS[int(e[3])])
+		"chamber":
+			say("The side chamber is free  -  +%d experience" % int(e[3]), Look.OK)
 		"parry":
 			_numbers.append([e[1], e[2], "PARRY", 0.0, Look.ACCENT, 40])
 		"level":
@@ -113,8 +115,10 @@ func _draw() -> void:
 	Look.text(self, Vector2(505, 56), "LV %d" % sim.level, 30, Look.GOLD)
 	if sim.points() > 0 and not touch:
 		Look.text(self, Vector2(505, 92), "T: %d to spend" % sim.points(), 24, Look.OK)
-	Look.text(self, Vector2(30, 108), "GOLD %d" % sim.gold, 32, Look.GOLD)
-	Look.text(self, Vector2(230, 108), "TEA %d" % sim.teas, 32, Look.OK)
+	draw_texture_rect(Look.icon("i_gold"), Rect2(28, 78, 40, 40), false)
+	Look.text(self, Vector2(74, 108), "%d" % sim.gold, 32, Look.GOLD)
+	Look.round_icon(self, Vector2(250, 97), 20.0, "a_tea")
+	Look.text(self, Vector2(278, 108), "%d" % sim.teas, 32, Look.OK)
 	if not sim.bag.is_empty():
 		Look.text(self, Vector2(370, 108), "BAG %d" % sim.bag.size(), 32, Look.ACCENT)
 
@@ -135,6 +139,9 @@ func _draw() -> void:
 	var s := mr.size.x / Map.W
 	draw_circle(mr.position + Vector2(sim.map.end_x, sim.map.end_y) * s, 6.0, Look.GOLD)
 	draw_circle(mr.position + Vector2(sim.x, sim.y) * s, 5.0, Look.DANGER)
+	for c: Array in sim.chambers:             # a side chamber still to be cleared
+		if c[2] > 0:
+			draw_arc(mr.position + Vector2(c[0], c[1]) * s, 5.0, 0.0, TAU, 12, Look.VOID, 2.0)
 	if sim.has_trader:
 		draw_circle(mr.position + Vector2(sim.trader_x, sim.trader_y) * s, 4.0, Look.OK)
 	if sim.at_trader() and not touch:
@@ -147,12 +154,14 @@ func _draw() -> void:
 	if not touch:
 		var names := ["Block", "Dash", "Whirl"] if sim.cls == Sim.SAMURAI else ["Volley", "Rain", "Snare"]
 		var slots := [["Right click", names[0], sim.cd_alt], ["1", names[1], sim.cd_skill1], ["2", names[2], sim.cd_skill2], ["Space", "Dodge", sim.cd_dodge]]
+		var icons: Array = ["a_block", "a_dash", "a_whirl", "a_dodge"] if sim.cls == Sim.SAMURAI else ["a_volley", "a_rain", "a_snare", "a_dodge"]
 		for i in slots.size():
-			var r := Rect2(570 + i * 200, 990, 180, 64)
+			var r := Rect2(530 + i * 220, 988, 200, 72)
 			var ready_: bool = float(slots[i][2]) <= 0.0
 			Look.panel(self, r, Color(Look.BG1, 0.8), Color(Look.ACCENT if ready_ else Look.MUTED, 0.8), 2.0, 10.0)
-			Look.text(self, r.position + Vector2(90, 28), slots[i][1] if ready_ else "%.1f" % slots[i][2], 26, Look.TEXT if ready_ else Look.MUTED, 1)
-			Look.text(self, r.position + Vector2(90, 54), slots[i][0], 20, Look.MUTED, 1)
+			Look.round_icon(self, r.position + Vector2(38, 36), 30.0, icons[i], 1.0 if ready_ else 0.4)
+			Look.text(self, r.position + Vector2(132, 32), slots[i][1] if ready_ else "%.1f" % slots[i][2], 26, Look.TEXT if ready_ else Look.MUTED, 1)
+			Look.text(self, r.position + Vector2(132, 60), slots[i][0], 20, Look.MUTED, 1)
 
 	for i in _messages.size():
 		var m: Array = _messages[i]

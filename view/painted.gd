@@ -1,16 +1,19 @@
 extends "res://view/world.gd"
 ## The painted theme: cut-out figures and scenery on painted ground, in the light of the hero's lantern.
 ## It only swaps what is shown; everything about the game stays in the rules.
-const NAMES := ["creeper", "husk", "spitter", "brute", "wisp", "crawler", "mother", "stalker", "eclipse"]
-const TALL := [1.25, 2.3, 1.75, 3.4, 1.1, 1.3, 3.2, 2.6, 4.8]     ## metres
+const NAMES := ["creeper", "husk", "spitter", "brute", "wisp", "crawler", "mother", "stalker", "eclipse", "boar", "shield", "crow"]
+const TALL := [1.25, 2.3, 1.75, 3.4, 1.1, 1.7, 3.2, 2.6, 4.8, 1.8, 2.5, 1.5]     ## metres
 ## ground of every zone: two kinds under open sky and the path, as [picture, light, calming]
 const GROUNDS := [
 	[["grass", 1.6, 0.4], ["earth", 1.2, 0.15], ["path", 1.15, 0.0]],
 	[["earth", 1.15, 0.2], ["grass", 1.5, 0.4], ["path", 1.1, 0.0]],
-	[["snow", 0.42, 0.35], ["snow", 0.34, 0.6], ["path", 1.05, 0.0]],
+	[["snow", 0.42, 0.35], ["snow", 0.34, 0.6], ["earth", 0.95, 0.4]],
 	[["ash", 0.8, 0.3], ["earth", 0.9, 0.2], ["path", 0.95, 0.0]],
 	[["marsh", 1.5, 0.2], ["marsh", 1.2, 0.55], ["earth", 1.0, 0.3]],
 	[["void", 1.15, 0.2], ["void", 0.9, 0.5], ["void", 1.4, 0.0]],
+	[["mud", 1.0, 0.25], ["cobble", 0.8, 0.1], ["street", 0.75, 0.2]],
+	[["paddy", 0.95, 0.0], ["mud", 0.95, 0.2], ["street", 0.65, 0.3]],
+	[["moss", 0.85, 0.2], ["moss", 0.7, 0.55], ["gravel", 0.62, 0.15]],
 ]
 ## what stands around: three kinds of tall things, then the low one
 const PROPS := [
@@ -20,9 +23,15 @@ const PROPS := [
 	["deadtree", "ruin", "deadtree", "rock"],
 	["reeds", "deadtree", "reeds", "rock"],
 	["crystal", "pillar", "crystal", "crystal"],
+	["pine", "minka", "machiya", "cart"],
+	["ricetuft", "ricetuft", "bamboo", "paddyrock"],
+	["sakura", "pine", "sakura", "azalea"],
 ]
+## size of a thing beside a tree
+const SIZE := {"minka": 0.95, "machiya": 0.95, "cart": 0.9, "ricetuft": 0.42, "paddyrock": 0.8, "azalea": 0.9}
+const WIDE := ["ruin", "minka", "machiya"]     ## houses are wide: fewer of them
 ## what stands inside a room, and how tall
-const BLOCKS := [["rock", 2.0], ["rock", 2.0], ["snowrock", 2.2], ["ruin", 3.3], ["deadtree", 2.8], ["pillar", 3.0]]
+const BLOCKS := [["rock", 2.0], ["rock", 2.0], ["snowrock", 2.2], ["ruin", 3.3], ["deadtree", 2.8], ["pillar", 3.0], ["well", 2.6], ["scarecrow", 2.6], ["torii", 3.2]]
 const HERO_TALL := 2.5
 const POOL := 160
 
@@ -41,12 +50,34 @@ vec3 lit(vec3 c) {
 """
 const GROUND := """shader_type spatial;
 render_mode unshaded;
-uniform sampler2D tex : source_color, filter_linear_mipmap, repeat_enable;
-uniform float gain = 1.0;
-uniform float soft = 0.0;           // calms a busy picture
+uniform sampler2D tex0 : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D tex1 : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D tex2 : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D where : filter_linear, repeat_disable;     // red, green, blue: which ground lies where
+uniform vec2 size = vec2(96.0, 64.0);
+uniform vec3 gain;
+uniform vec3 soft;
+uniform float ragged = 1.0;
 """ + LIGHT + """
 void vertex() { at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
-void fragment() { ALBEDO = lit(mix(texture(tex, at.xz / 8.0).rgb, textureLod(tex, at.xz / 8.0, 7.0).rgb, soft) * gain * COLOR.rgb); }
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+vec3 ground(sampler2D t, vec2 uv, float calm) { return mix(texture(t, uv).rgb, textureLod(t, uv, 7.0).rgb, calm); }
+void fragment() {
+	vec2 p = at.xz;
+	vec2 bent = p + (vec2(noise(p * 0.9), noise(p * 0.9 + 17.0)) - 0.5) * 1.5 * ragged + (vec2(noise(p * 3.1), noise(p * 3.1 + 5.0)) - 0.5) * 0.45 * ragged;
+	vec3 w = texture(where, bent / size).rgb;
+	w = pow(w, vec3(3.0));
+	w /= max(w.r + w.g + w.b, 0.001);
+	vec2 uv = p / 8.0;
+	vec3 c = ground(tex0, uv, soft.x) * gain.x * w.r + ground(tex1, uv, soft.y) * gain.y * w.g + ground(tex2, uv, soft.z) * gain.z * w.b;
+	ALBEDO = lit(c * (0.86 + 0.28 * noise(p * 0.17)) * COLOR.rgb);
+}
 """
 const CARD := """shader_type spatial;
 render_mode unshaded, cull_disabled;
@@ -151,16 +182,49 @@ func _build_hero() -> void:
 	_lamp.light_energy = 0.0
 
 
-func _ground_mat(name_: String, gain: float, soft: float) -> ShaderMaterial:
+func _ground_mat() -> ShaderMaterial:
 	var sh := Shader.new()
 	sh.code = GROUND
 	var m := ShaderMaterial.new()
 	m.shader = sh
-	m.set_shader_parameter("tex", load("res://art/%s.webp" % name_))
-	m.set_shader_parameter("gain", gain)
-	m.set_shader_parameter("soft", soft)
+	var looks: Array = GROUNDS[sim.zone]
+	for i in 3:
+		m.set_shader_parameter("tex%d" % i, load("res://art/%s.webp" % looks[i][0]))
+	m.set_shader_parameter("gain", Vector3(looks[0][1], looks[1][1], looks[2][1]))
+	m.set_shader_parameter("soft", Vector3(looks[0][2], looks[1][2], looks[2][2]))
+	m.set_shader_parameter("size", Vector2(Map.W, Map.H))
+	m.set_shader_parameter("ragged", 0.45 if sim.zone == Map.PADDY or sim.zone == Map.HAMLET else 1.0)
+	m.set_shader_parameter("where", _where())
 	_ground_mats.append(m)
 	return m
+
+
+## which ground lies in which cell: the path runs along the middle of the ways, the rest in soft patches
+func _where() -> ImageTexture:
+	var img := Image.create(Map.W, Map.H, false, Image.FORMAT_RGB8)
+	for y in Map.H:
+		for x in Map.W:
+			var patch := _noise(x / 6, y / 6) * 0.65 + _noise(x / 3 + 31, y / 3 + 7) * 0.35
+			var col := Color(1, 0, 0) if patch < 0.55 else Color(0, 1, 0)
+			if sim.zone == Map.PADDY:                  # plots of water between earth banks
+				col = Color(0, 1, 0) if x % 7 == 0 or y % 6 == 0 or not _open_around(x, y) else Color(1, 0, 0)
+			elif sim.zone == Map.HAMLET:               # cobbled yards
+				col = Color(0, 1, 0) if patch > 0.62 else Color(1, 0, 0)
+			img.set_pixel(x, y, col)
+	var half := 0 if sim.zone == Map.BAMBOO or sim.zone == Map.PADDY else 1
+	for q: Array in sim.map.paths:
+		for y in range(mini(q[1], q[3]), maxi(q[1], q[3]) + half + 1):
+			for x in range(mini(q[0], q[2]), maxi(q[0], q[2]) + half + 1):
+				if x < Map.W and y < Map.H:
+					img.set_pixel(x, y, Color(0, 0, 1))
+	return ImageTexture.create_from_image(img)
+
+
+func _open_around(x: int, y: int) -> bool:
+	for o: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		if not sim.map.open_cell(x + o.x, y + o.y):
+			return false
+	return true
 
 
 func _near_floor(x: int, y: int, r: int) -> bool:
@@ -189,12 +253,9 @@ func _build_level() -> void:
 	_scenery.clear()
 	_ground_mats.clear()
 	_card_mats.clear()
-	# ground: three kinds of floor and the dark earth between the trees
-	var tools: Array[SurfaceTool] = []
-	for i in 3:
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		tools.append(st)
+	# one ground for all of it; the shader blends the kinds into each other
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var props: Array = PROPS[sim.zone]
 	var spots := {}
 	for name_: String in props + [BLOCKS[sim.zone][0]]:
@@ -210,14 +271,11 @@ func _build_level() -> void:
 			var open := sim.map.open_cell(x, y)
 			if not open and not _near_floor(x, y, 4):
 				continue
-			var patch := _noise(x / 6, y / 6)
 			# under the trees the ground is the same as beside them, only darker towards the thicket
-			var kind := 0 if patch < 0.45 else (1 if patch < 0.8 else (2 if open else 0))
-			var h := 0.0
 			for q: Vector2 in [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 0), Vector2(1, 1), Vector2(0, 1)]:
 				var shade := _shade(x + int(q.x), y + int(q.y))
-				tools[kind].set_color(Color(shade, shade, shade))
-				tools[kind].add_vertex(Vector3(x + q.x, h, y + q.y))
+				st.set_color(Color(shade, shade, shade))
+				st.add_vertex(Vector3(x + q.x, 0.0, y + q.y))
 			if open or not _near_floor(x, y, 3) or inside.has(y * Map.W + x):
 				continue
 			var n := _noise(x, y)
@@ -229,30 +287,25 @@ func _build_level() -> void:
 					front = front or sim.map.open_cell(x + ox, y - oy)
 			if front:
 				if n < 0.3:
-					spots[props[3]].append([at, 0.6 + n])
+					spots[props[3]].append([at, (0.6 + n) * SIZE.get(props[3], 1.0)])
 			elif n < 0.5:
 				var region := _noise(x / 8 + 3, y / 8 + 11)
 				if n < 0.1:
-					spots[props[3]].append([at, 0.9 + n * 4.0])
+					spots[props[3]].append([at, (0.9 + n * 4.0) * SIZE.get(props[3], 1.0)])
 				elif region < 0.45:
-					spots[props[0]].append([at, 2.6 + n * 3.0])
+					spots[props[0]].append([at, (2.6 + n * 3.0) * SIZE.get(props[0], 1.0)])
 				elif region < 0.72:
-					if props[1] != "ruin" or n < 0.22:        # houses are wide: fewer of them
-						spots[props[1]].append([at, 2.6 + n * 3.0])
+					if not WIDE.has(props[1]) or n < 0.22:
+						spots[props[1]].append([at, (2.6 + n * 3.0) * SIZE.get(props[1], 1.0)])
 				elif n < 0.3:
-					spots[props[2]].append([at, 2.2 + n * 3.0])
+					spots[props[2]].append([at, (2.2 + n * 3.0) * SIZE.get(props[2], 1.0)])
 	var ground := Node3D.new()
 	add_child(ground)
 	_scenery.append(ground)
-	var looks: Array = GROUNDS[sim.zone]
-	for i in 3:
-		var mesh := tools[i].commit()
-		if mesh.get_surface_count() == 0:
-			continue
-		var node := MeshInstance3D.new()
-		node.mesh = mesh
-		node.material_override = _ground_mat(looks[i][0], looks[i][1], looks[i][2])
-		ground.add_child(node)
+	var node := MeshInstance3D.new()
+	node.mesh = st.commit()
+	node.material_override = _ground_mat()
+	ground.add_child(node)
 	for kind: String in spots:
 		var list: Array = spots[kind]
 		if list.is_empty():
@@ -345,6 +398,8 @@ func _draw_mobs() -> void:
 		var high := absf(sin(t * 0.7)) * 0.08
 		if k == Sim.WISP:
 			high = 0.55 + sin(t * 0.6) * 0.2
+		if k == Sim.CROW:
+			high = 0.45 + sin(t * 0.9) * 0.15
 		if m.leap > 0.0:
 			var part := clampf(m.leap / 0.32, 0.0, 1.0)
 			high = part * (1.0 - part) * 5.0

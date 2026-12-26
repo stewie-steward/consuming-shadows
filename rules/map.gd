@@ -12,7 +12,12 @@ const SNOW := 2
 const VILLAGE := 3
 const MARSH := 4
 const VOID := 5
-const ZONE_NAMES: Array[String] = ["Autumn forest", "Bamboo grove", "Snow pass", "Burnt village", "Black marsh", "The Void"]
+const HAMLET := 6
+const PADDY := 7
+const SAKURA := 8
+const LANDS: Array[int] = [FOREST, BAMBOO, SNOW, VILLAGE, MARSH, HAMLET, PADDY, SAKURA]
+const ZONE_NAMES: Array[String] = ["Autumn forest", "Bamboo grove", "Snow pass", "Burnt village", "Black marsh", "The Void", "Lantern village", "Rice fields", "Blossom shrine"]
+const SIDE_ROOMS := 5
 
 var cells := PackedByteArray()
 var rooms: Array = []                    ## [cx, cy, rx, ry, kind]  kind: 0 start, 1 fight, 2 side, 3 lantern
@@ -22,6 +27,7 @@ var end_x := 0.0
 var end_y := 0.0
 var zone := 0
 var blocks: Array = []                   ## [x, y, w, h]: things that stand inside a room
+var paths: Array = []                    ## [ax, ay, bx, by]: the middle lines of the corridors, for the picture
 var _wide := 1                           ## half width of the corridors
 
 
@@ -33,6 +39,9 @@ const SHAPE := [
 	[15, 4, 6, 3, 5, 3, 1, 3],
 	[16, 4, 4, 3, 4, 3, 0, 2],
 	[17, 3, 7, 2, 7, 2, 1, 4],
+	[15, 4, 6, 3, 5, 3, 1, 3],
+	[16, 4, 6, 3, 5, 3, 1, 3],
+	[16, 4, 5, 3, 5, 3, 1, 3],
 ]
 
 
@@ -42,6 +51,7 @@ func build(rng: Rng, in_zone := FOREST) -> void:
 	cells.fill(WALL)
 	rooms.clear()
 	blocks.clear()
+	paths.clear()
 	var shape: Array = SHAPE[zone]
 	_wide = shape[6]
 	var x := 10
@@ -64,23 +74,32 @@ func build(rng: Rng, in_zone := FOREST) -> void:
 	var ly := 14 + rng.below(H - 28)
 	_corridor(x, y, lx, ly, true)
 	_room(lx, ly, 9 if zone == VOID else 7, 9 if zone == VOID else 7, 3)
-	# two side branches off rooms in the middle
+	# side chambers off rooms in the middle, each a place of its own: it may not touch another room
 	var main_count := rooms.size()
-	for b in 2:
+	var sides := 0
+	for attempt in 120:
+		if sides >= SIDE_ROOMS:
+			break
 		var from: Array = rooms[1 + rng.below(maxi(1, main_count - 2))]
-		var sx := clampi(int(from[0]) - 4 + rng.below(9), 8, W - 9)
-		var up: bool = int(from[1]) > H / 2
-		if b == 1:
-			up = not up
-		var sy := clampi(int(from[1]) + (-18 if up else 18), 7, H - 8)
+		var rx := 4 + rng.below(2)
+		var ry := 3 + rng.below(2)
+		var sx := clampi(int(from[0]) - 9 + rng.below(19), rx + 3, W - rx - 4)
+		var sy := clampi(int(from[1]) + (-1 if rng.below(2) == 0 else 1) * (11 + rng.below(12)), ry + 3, H - ry - 4)
+		var free := true
+		for other: Array in rooms:
+			if absi(sx - int(other[0])) <= rx + int(other[2]) + 1 and absi(sy - int(other[1])) <= ry + int(other[3]) + 1:
+				free = false
+		if not free:
+			continue
 		_corridor(int(from[0]), int(from[1]), sx, sy, false)
-		_room(sx, sy, 5, 4, 2)
+		_room(sx, sy, rx, ry, 2)
+		sides += 1
 	# rocks, ruins and pillars, never on the middle lines where the paths run
 	for room: Array in rooms:
 		if int(room[4]) != 1:
 			continue
 		for i in int(shape[7]):
-			var bw := 3 if zone == VILLAGE else 2
+			var bw := 3 if zone == VILLAGE or zone == HAMLET else 2
 			var ox := 2 + rng.below(maxi(1, int(room[2]) - 3))
 			var oy := 2 + rng.below(maxi(1, int(room[3]) - 3))
 			var px := int(room[0]) + (ox if rng.below(2) == 0 else -ox - bw + 1)
@@ -118,7 +137,7 @@ func _room(cx: int, cy: int, rx: int, ry: int, kind: int) -> void:
 			var inside := true
 			if zone == MARSH or zone == VOID:                    # round islands and arenas
 				inside = dx * dx + dy * dy <= 1.15
-			elif zone != VILLAGE:                                # rounded corners; the village is square
+			elif zone != VILLAGE and zone != HAMLET and zone != PADDY:   # rounded corners; villages and fields are square
 				inside = dx * dx * dx * dx + dy * dy * dy * dy <= 1.15
 			if inside:
 				_dig(x, y)
@@ -134,6 +153,7 @@ func _corridor(ax: int, ay: int, bx: int, by: int, x_first: bool) -> void:
 
 
 func _line(ax: int, ay: int, bx: int, by: int) -> void:
+	paths.append([ax, ay, bx, by])
 	for y in range(mini(ay, by) - _wide, maxi(ay, by) + _wide + 2):
 		for x in range(mini(ax, bx) - _wide, maxi(ax, bx) + _wide + 2):
 			_dig(x, y)
