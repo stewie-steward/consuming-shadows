@@ -136,6 +136,7 @@ func _entries() -> Dictionary:
 		"audio": true,
 		"music": false,
 		"wipe": _wipe,
+		"empty_board": "NO ENTRY YET. LIGHT A LANTERN.",
 	}
 
 
@@ -856,8 +857,18 @@ func show_sheet(back: Callable) -> void:
 	world.visible = false
 	hud.visible = false
 	_sheet_node = Sheet.new()
-	_sheet_node.entries = Assets.entries()
-	_sheet_node.ground = Assets.ground
+	var sheet := _sheet_node
+	var painted := Assets.entries()
+	var plain: Array = []                    ## retro: built when first asked for
+	sheet.themes = ["PAINTED", "RETRO"]
+	sheet.set_theme = func(i: int) -> void:
+		if i == 1 and plain.is_empty():
+			plain.append_array(Assets.retro(sheet))
+			plain.append_array(painted.filter(func(e: Dictionary) -> bool: return not e.group in Assets.FIGURES and e.group != "GROUND"))
+		sheet.entries = plain if i == 1 else painted
+		sheet.ground = Assets.retro_ground if i == 1 else Assets.ground
+	sheet.theme = THEMES.keys().find(demo_theme if demo_theme != "" else cfg.v.theme)
+	sheet.set_theme.call(sheet.theme)
 	if back.is_valid():
 		_sheet_node.closed = func() -> void:
 			_sheet_node.queue_free()
