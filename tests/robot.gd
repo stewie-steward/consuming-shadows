@@ -170,8 +170,90 @@ func _input_test() -> void:
 		await _wait(0.2)
 		_finger(3, Vector2(1852, 140), false)
 		_check(app.page == "pause", "pause by touch")
+		await _shot("pause%d" % cls)
+		await _tap_row("MAIN MENU")
+		_check(app.page == "main" and app.held, "MAIN MENU by touch keeps the run")
+		await _tap_row("CONTINUE")
+		_check(app.page == "pause", "CONTINUE by touch leads back")
+		await _tap_row("CONTINUE")
+		_check(app.page == "", "and on into the fight")
+		app.held = false
 		app.show_main()
 		await _wait(0.2)
+	await _menu_test()
+
+
+## taps the menu line with this text, as a finger would
+func _tap_row(text: String) -> void:
+	await _wait(0.15)
+	for row in app.menu.items:
+		if row.text == text and not row.dead:
+			var at: Vector2 = row.get_global_rect().get_center()
+			_finger(5, at, true)
+			_mouse(at, true)
+			await _wait(0.08)
+			_finger(5, at, false)
+			_mouse(at, false)
+			await _wait(0.2)
+			return
+	_check(false, "a menu line " + text)
+
+
+func _menu_test() -> void:
+	app.show_main()
+	await _wait(0.2)
+	await _shot("menu_main")
+	await _tap_row("SETTINGS")
+	_check(app.page == "settings", "settings by touch")
+	for tab in ["CONTROLS", "REPLAY", "GENERAL", "AUDIO", "VIDEO", "GAME"]:
+		await _tap_row(tab)
+		await _shot("menu_" + tab.to_lower())
+	await _tap_row("BACK")
+	await _tap_row("LEADERBOARD")
+	_check(app.page == "board", "leaderboard by touch")
+	await _shot("menu_board")
+	await _tap_row("BACK")
+	await _tap_row("PLAY")
+	await _shot("menu_play")
+	await _tap_row("START")
+	_check(app.page == "" and app.sim != null, "PLAY and START by touch")
+
+	# a province played by the test player is recorded, watched again and ends the same
+	app.fixed_seed = 12
+	app.new_run(0)
+	app.bot = Bot.new()
+	app.tune.hurt = 0.3
+	app._apply_tune()
+	app._level(0, 1, {})
+	app.turbo = 8
+	var n := 0
+	while app.page == "" and n < 120:
+		await _wait(0.5)
+		n += 1
+	app.turbo = 1
+	app.bot = null
+	_check(app.page == "cleared" and app._replay_code != "", "a province is cleared and gives a code (%d letters)" % app._replay_code.length())
+	await _shot("cleared")
+	var hash_: int = app.sim.state_hash()
+	_check(app.menu.board.list.size() > 0, "the cleared province is in the leaderboard")
+	var r = app.Code.read(app._replay_code)
+	_check(r != null, "the code can be read back")
+	_check(app.Code.read(app._replay_code + "x") == null, "a broken code is refused")
+	if r != null:
+		app.watch(r)
+		var watched: Sim = app.sim
+		app.turbo = 8
+		n = 0
+		while app.sim == watched and not watched.lit and n < 120:
+			await _wait(0.5)
+			n += 1
+		app.turbo = 1
+		_check(watched.lit and watched.state_hash() == hash_, "the replay ends in the same state")
+	await _wait(0.5)
+	app.held = false
+	app.tune.hurt = 1.0
+	app.show_main()
+	await _wait(0.2)
 
 
 ## one picture of every zone with its creatures, then the trader and the skill tree

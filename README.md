@@ -4,7 +4,7 @@ A top-down hack and slay: cut back the living dark that drinks the colour from t
 
 **Play:** https://stewie-steward.github.io/consuming-shadows/
 
-This is an early test version. Two themes in Settings: Samurai (painted) and Retro (plain shapes).
+This is an early test version. Two looks in Settings > Game: painted and retro (plain shapes).
 
 ## Rules
 - Pick the samurai (katana) or the archer (long bow).
@@ -33,7 +33,10 @@ This is an early test version. Two themes in Settings: Samurai (painted) and Ret
 | Trade (near the trader) | E | TRADE | cross down |
 | Pause | Esc or P | pause button | Start |
 
-F1: tuning sliders. F3: pictures a second.
+F1: tuning sliders. F3: frames per second.
+
+## Leaderboard and replays
+Every lantern you light puts your run into the leaderboard. A finished province can be copied as a replay code and watched from Settings > Replay or from the leaderboard.
 
 ## Build
 Open the folder with Godot 4.8 (standard edition).

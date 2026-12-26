@@ -12,11 +12,16 @@ const Hud := preload("res://view/hud.gd")
 const Touch := preload("res://view/touch.gd")
 const Controls := preload("res://view/controls.gd")
 const Sounds := preload("res://view/sounds.gd")
+const Menu := preload("res://menu/menu.gd")
+const Row := preload("res://menu/row.gd")
+const Sheet := preload("res://assetsheet/sheet.gd")
+const Assets := preload("res://view/assets.gd")
+const Code := preload("res://view/code.gd")
 const CLASSES := ["SAMURAI", "ARCHER"]
 const SLIDERS := [["speed", "Game speed", 0.6, 1.4], ["hit", "Your damage", 0.5, 2.0], ["hurt", "Enemy damage", 0.3, 2.0], ["foe", "Enemy speed", 0.6, 1.5]]
 
 class Settings:
-	var v := {"volume": 0.8, "full": false, "calm": false, "battery": false, "fps": false, "theme": "samurai"}
+	var v := {"theme": "samurai", "speed": 1.0}
 
 var cfg := Settings.new()
 var snd := Sounds.new()
@@ -25,7 +30,27 @@ var hud := Hud.new()
 var touch := Touch.new()
 var controls := Controls.new()
 var sim: Sim
-var page := ""
+var menu := Menu.new()                    ## the shared menu of the family (menu/)
+var _page := ""                          ## the game's own pages: bag, skills, shop, cleared, death
+var page: String:
+	get:
+		return _page if _page != "" else menu.page
+var away := true                         ## no run in the picture: main menu, or one waits behind it
+var held := false                        ## a run waits behind the main menu
+var demo := ""                           ## "1": the asset sheet, "scene": one frozen moment
+var demo_theme := ""
+var record:  Code.Record                  ## what is being played, for the replay code
+var replay: Code.Record                  ## what is being watched
+var _replay_step := 0
+var _replay_times := 0
+var _replay_code := ""                   ## the last province that ended, as a code
+var _start: Array = [0, 1, {}]           ## hero, province and what was carried into it
+var _run_id := 0
+var _cleared := 0
+var _hero_pick := 0
+var _sheet_node: Sheet
+var _art_sam: Texture2D
+var _art_yum: Texture2D
 var keep := true                         ## tests do not touch the files
 var bot                                  ## a test player instead of the controls
 var turbo := 1
@@ -46,6 +71,9 @@ func _ready() -> void:
 	Look.setup()
 	if keep:
 		_load_settings()
+	if demo_theme != "" and THEMES.has(demo_theme):
+		cfg.v.theme = demo_theme
+	tune.speed = float(cfg.v.speed)
 	add_child(snd)
 	_make_world()
 	add_child(_layer)
@@ -57,8 +85,220 @@ func _ready() -> void:
 	controls.touch = touch
 	add_child(controls)
 	_make_theme()
-	_apply_settings()
+	_art_sam = load("res://art/sam_idle.webp")
+	_art_yum = load("res://art/yum_idle.webp")
+	menu.game = _entries()
+	menu.sound = func(n: String) -> void: snd.play("pick", 0.5 if n == "move" else 0.6)
+	menu.touch_mode = func() -> bool: return touch.enabled or (_web and DisplayServer.is_touchscreen_available())
+	menu.prefs.keep = keep and demo == ""
+	menu.board.keep = keep and demo == ""
+	if keep:
+		menu.prefs.load_all()
+	else:
+		menu.board.file = "user://test-board.json"
+	menu.prefs_changed.connect(_apply_settings)
+	_layer.add_child(menu)
+	if not keep:
+		menu.board.list.clear()
+	menu.apply_prefs()
 	DisplayServer.window_set_title(Look.TITLE)
+	if demo == "scene":
+		_demo_scene()
+	elif demo != "":
+		show_sheet(Callable())
+	else:
+		show_main()
+
+
+# ---------------------------------------------------------------- what this game puts into the shared menu
+
+func _entries() -> Dictionary:
+	return {
+		"title": Array(Look.TITLE.to_upper().split(" ")),
+		"version": Look.VERSION,
+		"art": _art,
+		"in_match": func() -> bool: return sim != null,
+		"can_continue": func() -> bool: return held or not saved_run().is_empty(),
+		"continue": _continue,
+		"play_hint": "The Unlit drink the colour from the land. Cut it back.",
+		"play": _play_rows,
+		"pause": _pause_rows,
+		"resume": resume,
+		"restart": _restart,
+		"main_menu": _to_main,
+		"game_rows": _game_rows,
+		"general_rows": _general_rows,
+		"controls": _controls,
+		"check_code": _check_code,
+		"watch": _watch_text,
+		"entry_text": func(e: Dictionary) -> String: return "%s, PROVINCE %d%s" % [str(e.get("hero", "")), int(e.get("province", 1)), "" if str(e.get("diff", "")) == "normal" else ", TUNED"],
+		"themes": ["FUTURE SAMURAI"],
+		"audio": true,
+		"music": false,
+		"wipe": _wipe,
+	}
+
+
+func _art(ci: CanvasItem, on: String) -> void:
+	if on == "main" or (on == "play" and not menu.big()):
+		for a: Array in [[_art_yum, 1440.0, 700.0], [_art_sam, 1000.0, 780.0]]:
+			var tex: Texture2D = a[0]
+			var h: float = a[2]
+			ci.draw_texture_rect(tex, Rect2(a[1], 1040.0 - h, h * tex.get_width() / tex.get_height(), h), false)
+	elif on == "tuning":
+		Look.text(ci, Vector2(960, 214), _tuning_text(), 24, Look.GOLD, 1)
+
+
+func show_main(focus := 0) -> void:
+	if not held:
+		sim = null
+		record = null
+	replay = null
+	away = true
+	_close()
+	menu.show_main(focus)
+
+
+## leaving a run keeps it: CONTINUE leads back
+func _to_main() -> void:
+	if sim != null and not sim.dead and not sim.lit:
+		held = true
+		away = true
+		_close()
+		menu.show_main(1)
+	else:
+		held = false
+		show_main()
+
+
+func _continue() -> void:
+	if held:
+		held = false
+		away = false
+		_close()
+		pause()
+	else:
+		continue_run()
+
+
+func _play_rows(_menu: Menu) -> Callable:
+	var n := menu.items.size()
+	menu.choice("HERO", ["SAMURAI", "ARCHER"], _hero_pick, func() -> void: _hero_pick = menu.items[n].index, [
+		"Katana, close in: block, dash and whirl.", "Long bow, far off: volley, arrow rain and snare."])
+	menu.label("A new run begins at province 1. CONTINUE in the main menu goes on with the saved one.", Look.MUTED)
+	return func() -> void:
+		if held or not saved_run().is_empty():
+			menu.confirm("START A NEW RUN?", "The saved run is lost.", func() -> void: new_run(_hero_pick), show_main)
+		else:
+			new_run(_hero_pick)
+
+
+func _pause_rows(_menu: Menu) -> void:
+	var p := sim.points()
+	menu.add(Row.BUTTON, "SKILLS (%d TO SPEND)" % p if p > 0 else "SKILLS", show_skills)
+	menu.add(Row.BUTTON, "BAG", show_bag)
+	if sim.at_trader():
+		menu.add(Row.BUTTON, "TRADER", show_shop)
+
+
+func resume() -> void:
+	_close()
+
+
+## the province again, with what the hero brought into it
+func _restart() -> void:
+	held = false
+	_level(_start[0], _start[1], _start[2].duplicate(true))
+
+
+func _game_rows(_menu: Menu) -> void:
+	var n := menu.items.size()
+	menu.slider("GAME SPEED", 0.6, 1.4, 0.05, tune.speed, func() -> void:
+		tune.speed = menu.items[n].value
+		cfg.v.speed = tune.speed
+		_save_settings(), "100% is normal. Lower is easier: everything slows down together.")
+	var names: Array = THEMES.values()
+	var m := menu.items.size()
+	menu.choice("LOOK", ["PAINTED", "RETRO"], THEMES.keys().find(cfg.v.theme), func() -> void:
+		cfg.v.theme = THEMES.keys()[menu.items[m].index]
+		_save_settings()
+		_make_world(), names)
+
+
+func _general_rows(_menu: Menu) -> void:
+	var back := func() -> void: menu.show_settings(show_pause_page if sim != null and not held else show_main)
+	menu.add(Row.BUTTON, "TUNING SLIDERS", func() -> void: show_tuning(back))
+	menu.add(Row.BUTTON, "ASSET SHEET", func() -> void: show_sheet(back), "Every picture of the game on one page")
+
+
+func show_pause_page() -> void:
+	menu.show_pause()
+
+
+func _controls() -> Array:
+	if touch.enabled or menu.big():
+		return ["Left thumb: walk. ATTACK: hold it, the game aims for you.",
+			"BLOCK or VOLLEY, DASH or RAIN, WHIRL or SNARE, DODGE, TEA.",
+			"SKILLS, BAG and pause are top right. TRADE shows next to the trader.",
+			"The archer draws by holding the attack. The samurai who blocks just before a hit throws the attacker back."]
+	return ["WASD or left click: walk. Left click on an enemy: attack. Shift + click: attack where you point.",
+		"Right click: block / volley. 1 and 2: skills. Space: dodge. Q: tea.",
+		"I: bag. T: skills. E: trade. Esc: pause. F1: tuning. F3: frames per second.",
+		"Gamepad: left stick walks, right stick aims, X or right trigger attacks, B dodges, LB Y RB skills.",
+		"The archer draws by holding the attack. The samurai who blocks just before a hit throws the attacker back."]
+
+
+func _wipe() -> void:
+	held = false
+	sim = null
+	if keep:
+		for f in ["user://run.sav", "user://settings.cfg"]:
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(f))
+	cfg = Settings.new()
+	tune = {"speed": 1.0, "hit": 1.0, "hurt": 1.0, "foe": 1.0}
+
+
+# ---------------------------------------------------------------- replay
+
+func _check_code(text: String) -> Dictionary:
+	var r := Code.read(text)
+	if r == null:
+		if text == "":
+			return {"err": "NOTHING TO PASTE"}
+		if text.begins_with(Code.PREFIX):
+			return {"err": "THIS CODE IS BROKEN OR FROM ANOTHER VERSION"}
+		return {"err": "NOT A %s CODE" % Look.TITLE.to_upper()}
+	return {"label": "%s, PROVINCE %d, %d SECONDS" % [CLASSES[r.cls], r.depth, maxi(1, roundi(r.count * Sim.DT))]}
+
+
+func _watch_text(text: String) -> void:
+	var r := Code.read(text)
+	if r != null:
+		watch(r)
+
+
+## plays a recorded province; nothing is saved while it runs
+func watch(r: Code.Record) -> void:
+	held = false
+	replay = r
+	record = null
+	_replay_step = 0
+	_replay_times = 0
+	away = false
+	sim = Code.begin(r)
+	_close()
+	world.start(sim)
+	hud.start()
+	hud.say("REPLAY  -  tap or press a key to leave", Look.GOLD)
+	controls.clear()
+	touch.release()
+	_end_in = 0.0
+	_acc = 0.0
+
+
+func _end_replay() -> void:
+	replay = null
+	sim = null
 	show_main()
 
 
@@ -72,26 +312,38 @@ func _make_world() -> void:
 	move_child(world, 0)
 	hud.world = world
 	controls.world = world
-	world.calm = cfg.v.calm
+	world.calm = menu.prefs.video.calm
 	if sim != null:
 		world.start(sim)
 
 
 func playing() -> bool:
-	return sim != null and page == ""
+	return sim != null and page == "" and not away and demo == ""
 
 
 # ---------------------------------------------------------------- the run
 
 func new_run(cls: int) -> void:
 	_seed = fixed_seed if fixed_seed > 0 else int(Time.get_unix_time_from_system()) % 1000000
+	_run_id = int(Time.get_unix_time_from_system() * 1000.0)
+	_cleared = 0
+	held = false
 	_level(cls, 1, {})
 
 
 func _level(cls: int, depth: int, carry: Dictionary) -> void:
+	replay = null
+	away = false
+	_start = [cls, depth, carry.duplicate(true)]
 	sim = Sim.new()
-	sim.setup(_seed, cls, depth, carry)
+	sim.setup(_seed, cls, depth, carry.duplicate(true))
 	_apply_tune()
+	record = Code.Record.new()
+	record.seed_value = _seed
+	record.cls = cls
+	record.depth = depth
+	record.carry = _start[2].duplicate(true)
+	record.tune = [float(tune.hit), float(tune.hurt), float(tune.foe)]
 	_save_run()
 	_close()
 	world.start(sim)
@@ -105,6 +357,8 @@ func _level(cls: int, depth: int, carry: Dictionary) -> void:
 
 
 func _apply_tune() -> void:
+	if record != null and (record.tune != [float(tune.hit), float(tune.hurt), float(tune.foe)]):
+		record = null                    # tuned in the middle of a province: no code for this one
 	if sim != null:
 		sim.tune_hit = tune.hit
 		sim.tune_hurt = tune.hurt
@@ -113,7 +367,7 @@ func _apply_tune() -> void:
 
 func _process(dt: float) -> void:
 	if playing():
-		_acc = minf(_acc + dt * float(tune.speed), 0.1)
+		_acc = minf(_acc + dt * (1.0 if replay != null else float(tune.speed)), 0.1)
 		while _acc >= Sim.DT and playing():
 			_acc -= Sim.DT
 			for i in turbo:
@@ -121,7 +375,9 @@ func _process(dt: float) -> void:
 		if _end_in > 0.0:
 			_end_in -= dt * turbo
 			if _end_in <= 0.0:
-				if sim.lit:
+				if replay != null:
+					_end_replay()
+				elif sim.lit:
 					show_cleared()
 				else:
 					show_death()
@@ -132,16 +388,55 @@ func _process(dt: float) -> void:
 func _one_step() -> void:
 	if not playing():
 		return
+	if replay != null:
+		_replay_one()
+		return
 	var o: Sim.Order = bot.order(sim) if bot != null else controls.order()
 	for k: String in _pending:
 		o.set(k, _pending[k])
 	_pending.clear()
+	var p := Code.pack(o, false)
+	if record != null and record.count < Code.LONGEST:
+		Code.note(record, p)
 	var t := Time.get_ticks_usec()
-	sim.step(o)
+	Code.step(sim, p)
 	hud.step_ms = lerpf(hud.step_ms, (Time.get_ticks_usec() - t) / 1000.0, 0.05)
 	_show_events()
 	if (sim.lit or sim.dead) and _end_in <= 0.0:
 		_end_in = 2.2
+		_finished()
+
+
+func _replay_one() -> void:
+	while _replay_step < replay.steps.size():
+		var s: Array = replay.steps[_replay_step]
+		var p: Array = s[0]
+		_replay_times += 1
+		if _replay_times >= int(s[1]):
+			_replay_step += 1
+			_replay_times = 0
+		Code.step(sim, p)
+		_show_events()
+		if not Code.paused(p):           # a change made in a menu takes no time
+			break
+	if (sim.lit or sim.dead or _replay_step >= replay.steps.size()) and _end_in <= 0.0:
+		_end_in = 2.2
+
+
+## a province is over: its code, and after a lantern a line in the leaderboard
+func _finished() -> void:
+	_replay_code = ""
+	if record != null and record.count < Code.LONGEST:
+		record.end_hash = sim.state_hash()
+		_replay_code = Code.write(record)
+	if not sim.lit:
+		return
+	_cleared += 1
+	var factor := float(tune.speed) * float(tune.hurt) * float(tune.foe) / float(tune.hit)
+	var plain := is_equal_approx(factor, 1.0)
+	menu.board.list = menu.board.list.filter(func(e: Dictionary) -> bool: return int(e.get("run", -1)) != _run_id)
+	menu.board.add({"name": Menu.Board.player_name(), "score": roundi((sim.depth * 1000 + sim.kills * 2) * factor), "t": roundi(sim.tick * Sim.DT),
+		"diff": "normal" if plain else "tuned", "won": true, "run": _run_id, "hero": CLASSES[sim.cls], "province": sim.depth, "code": _replay_code, "v": Look.VERSION})
 
 
 func _show_events() -> void:
@@ -160,10 +455,10 @@ func _show_events() -> void:
 func _act(k: String, value: Variant, again: Callable) -> void:
 	var o := Sim.Order.new()
 	o.set(k, value)
-	var was_lit := sim.lit
-	sim.lit = true                       # only the bag moves, no time passes
-	sim.step(o)
-	sim.lit = was_lit
+	var p := Code.pack(o, true)
+	if record != null:
+		Code.note(record, p)
+	Code.step(sim, p)
 	_show_events()
 	_save_run()
 	again.call()
@@ -224,8 +519,8 @@ func show_skills() -> void:
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_child(row)
-	_button(row, "START OVER (free)", func() -> void: _act("forget", true, show_skills)).custom_minimum_size.x = 480
-	_button(row, "GO ON", _resume, true).custom_minimum_size.x = 480
+	_button(row, "RESET SKILLS (free)", func() -> void: _act("forget", true, show_skills)).custom_minimum_size.x = 480
+	_button(row, "CONTINUE", _resume, true).custom_minimum_size.x = 480
 
 
 func show_shop() -> void:
@@ -270,7 +565,7 @@ func show_shop() -> void:
 	row2.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_child(row2)
 	_button(row2, "BAG", show_bag).custom_minimum_size.x = 450
-	_button(row2, "GO ON", _resume, true).custom_minimum_size.x = 450
+	_button(row2, "CONTINUE", _resume, true).custom_minimum_size.x = 450
 
 
 # ---------------------------------------------------------------- saving
@@ -291,18 +586,15 @@ func _save_settings() -> void:
 	f.save("user://settings.cfg")
 
 
+## the shared audio and video settings, as the menu has them
 func _apply_settings() -> void:
-	snd.volume = cfg.v.volume
-	hud.show_fps = cfg.v.fps
-	world.calm = cfg.v.calm
-	Engine.max_fps = 30 if cfg.v.battery else 0
-	if not _web:
-		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if cfg.v.full else DisplayServer.WINDOW_MODE_WINDOWED)
+	snd.volume = menu.prefs.volume("sfx")
+	world.calm = menu.prefs.video.calm
 
 
 ## the run is kept at the start of every province
 func _save_run() -> void:
-	if not keep:
+	if not keep or replay != null:
 		return
 	var f := FileAccess.open("user://run.sav", FileAccess.WRITE)
 	if f != null:
@@ -314,7 +606,7 @@ func saved_run() -> Dictionary:
 		return {}
 	var f := FileAccess.open("user://run.sav", FileAccess.READ)
 	var v: Variant = f.get_var() if f != null else null
-	if v is Dictionary and v.get("version") in ["0.1", "0.2", Look.VERSION]:
+	if v is Dictionary and v.get("version") in ["0.1", "0.2", "0.3", Look.VERSION]:
 		return v
 	return {}
 
@@ -324,6 +616,9 @@ func continue_run() -> void:
 	if r.is_empty():
 		return
 	_seed = r.seed
+	_run_id = _seed
+	_cleared = 0
+	held = false
 	_level(r.cls, r.depth, r.carry.duplicate(true))
 
 
@@ -358,7 +653,8 @@ func _make_theme() -> void:
 
 
 func _close() -> void:
-	page = ""
+	_page = ""
+	menu.close()
 	if _sheet != null:
 		_sheet.queue_free()
 		_sheet = null
@@ -367,7 +663,7 @@ func _close() -> void:
 
 func _open(name_: String, title: String, width := 700.0, dim := 0.72) -> VBoxContainer:
 	_close()
-	page = name_
+	_page = name_
 	touch.release()
 	controls.clear()
 	_sheet = ColorRect.new()
@@ -410,106 +706,46 @@ func _button(box: Container, text: String, act: Callable, focus := false) -> But
 	return b
 
 
-func show_main() -> void:
-	sim = null
-	var box := _open("main", Look.TITLE.to_upper(), 960.0, 1.0)
-	_label(box, "The Unlit drink the colour from the land. Cut it back.", 28, Look.MUTED)
-	var has := not saved_run().is_empty()
-	if has:
-		var r := saved_run()
-		_button(box, "CONTINUE  (%s, province %d)" % [CLASSES[r.cls], r.depth], continue_run, true)
-	_button(box, "PLAY SAMURAI  -  katana, close", func() -> void: new_run(Sim.SAMURAI), not has)
-	_button(box, "PLAY ARCHER  -  long bow, far", func() -> void: new_run(Sim.YUMI))
-	_button(box, "CONTROLS", show_help)
-	_button(box, "SETTINGS", func() -> void: show_settings(show_main))
-	if not _web:
-		_button(box, "QUIT", func() -> void: get_tree().quit())
-	_label(box, "test version %s" % Look.VERSION, 22, Look.MUTED)
-
-
-func show_help() -> void:
-	var box := _open("help", "CONTROLS", 1500.0, 1.0)
-	_label(box, "KEYBOARD AND MOUSE\nWASD or left click: walk.  Left click on an enemy: attack.  Shift + click: attack where you point.\nRight click: block / volley.  1 and 2: skills.  Space: dodge.  Q: tea.  I: bag.  T: skills.  E: trade.  Esc: pause.\n\nTOUCH\nLeft thumb: walk.  ATTACK (hold), BLOCK or VOLLEY, DASH or RAIN, WHIRL or SNARE, DODGE, TEA.\nThe game aims for you. SKILLS, BAG and pause are top right.\n\nGAMEPAD\nLeft stick: walk.  Right stick: aim.  X or right trigger: attack.  B: dodge.  LB, Y, RB: skills.  Cross up: tea, left: skills, down: trade.\n\nThe archer draws by holding the attack: a full draw goes through several enemies.\nThe samurai who blocks just before a hit throws the attacker back.", 30)
-	_button(box, "BACK", show_main, true)
-
-
 func pause() -> void:
 	if not playing():
 		return
-	var box := _open("pause", "PAUSE")
-	get_tree().paused = true
-	_button(box, "GO ON", _close, true)
-	_button(box, "SKILLS", show_skills)
-	_button(box, "BAG", show_bag)
-	_button(box, "TUNING", show_tuning)
-	_button(box, "SETTINGS", func() -> void: show_settings(_back_to_pause))
-	_button(box, "MAIN MENU", show_main)
-
-
-func _back_to_pause() -> void:
-	_close()
-	pause()
-
-
-func show_settings(back: Callable) -> void:
-	var box := _open("settings", "SETTINGS", 800.0, 0.9)
-	_label(box, "Volume", 28, Look.MUTED)
-	var s := HSlider.new()
-	s.max_value = 1.0
-	s.step = 0.05
-	s.value = cfg.v.volume
-	s.custom_minimum_size.y = 60
-	s.value_changed.connect(func(v: float) -> void:
-		cfg.v.volume = v
-		_apply_settings()
-		_save_settings()
-		snd.play("pick", 0.8))
-	box.add_child(s)
-	var rows := [["calm", "Calm mode (no flashes)"], ["battery", "Battery saver (30 pictures a second)"], ["fps", "Show pictures a second"]]
-	if not _web:
-		rows.append(["full", "Full screen"])
-	var theme_button := _button(box, "THEME: %s" % THEMES[cfg.v.theme], func() -> void:
-		cfg.v.theme = "retro" if cfg.v.theme == "samurai" else "samurai"
-		_save_settings()
-		_make_world()
-		show_settings(back))
-	theme_button.custom_minimum_size.y = 96
-	for row: Array in rows:
-		var c := CheckButton.new()
-		c.text = row[1]
-		c.button_pressed = cfg.v[row[0]]
-		c.custom_minimum_size.y = 96
-		c.toggled.connect(func(on: bool) -> void:
-			cfg.v[row[0]] = on
-			_apply_settings()
-			_save_settings())
-		box.add_child(c)
-	_button(box, "BACK", back, true)
-
-
-func show_tuning() -> void:
-	if sim == null:
+	if replay != null:
+		_end_replay()
 		return
-	var box := _open("tuning", "TUNING", 900.0, 0.6)
-	var copy := _label(box, "", 28, Look.GOLD)
-	var text := func() -> String:
-		return "speed %.2f   hit %.2f   hurt %.2f   foes %.2f" % [tune.speed, tune.hit, tune.hurt, tune.foe]
-	copy.text = text.call()
+	get_tree().paused = true
+	touch.release()
+	controls.clear()
+	menu.show_pause()
+
+
+func _tuning_text() -> String:
+	return "speed %.2f   hit %.2f   hurt %.2f   foes %.2f" % [tune.speed, tune.hit, tune.hurt, tune.foe]
+
+
+func show_tuning(back := Callable()) -> void:
+	if not back.is_valid():
+		back = show_main
+		if page == "pause":
+			back = menu.show_pause
+		elif sim != null and not away:
+			back = resume
+	if sim != null:
+		get_tree().paused = true
+	var cols := 2 if menu.big() else 1
+	menu.open("tuning", "TUNING", back, {"dim": sim != null, "area": Rect2(145 if cols == 2 else 560, 236, 1630 if cols == 2 else 800, 820), "cols": cols, "width": 800.0, "title_at": Vector2(960, 150), "tip_at": Vector2(960, 1062), "tip_align": 1})
 	for row: Array in SLIDERS:
-		_label(box, row[1], 28, Look.MUTED)
-		var s := HSlider.new()
-		s.min_value = row[2]
-		s.max_value = row[3]
-		s.step = 0.05
-		s.value = tune[row[0]]
-		s.custom_minimum_size.y = 56
-		s.value_changed.connect(func(v: float) -> void:
-			tune[row[0]] = v
+		var n := menu.items.size()
+		var i := menu.slider(row[1], row[2], row[3], 0.05, tune[row[0]], func() -> void:
+			tune[row[0]] = menu.items[n].value
 			_apply_tune()
-			copy.text = text.call())
-		box.add_child(s)
-	_button(box, "COPY THE VALUES AS TEXT", func() -> void: DisplayServer.clipboard_set(text.call()))
-	_button(box, "GO ON", _close, true)
+			menu.queue_redraw())
+		i.percent = false
+		i.digits = 2
+	menu.add(Row.BUTTON, "COPY THE VALUES AS TEXT", func() -> void:
+		DisplayServer.clipboard_set(_tuning_text())
+		menu.say("COPIED"))
+	menu.add(Row.BUTTON, "DONE", back, "", Look.OK)
+	menu.ready_page(0)
 
 
 func show_bag() -> void:
@@ -558,7 +794,7 @@ func show_bag() -> void:
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_child(row)
 	_button(row, "WEAR THE BEST", func() -> void: _bag_action("best", true)).custom_minimum_size.x = 420
-	_button(row, "GO ON", _resume, true).custom_minimum_size.x = 420
+	_button(row, "CONTINUE", _resume, true).custom_minimum_size.x = 420
 
 
 ## the item's icon in a frame of its rank colour
@@ -583,8 +819,12 @@ func show_cleared() -> void:
 	_button(box, "ON TO PROVINCE %d" % (sim.depth + 1), func() -> void: _level(sim.cls, sim.depth + 1, sim.carry()), true)
 	_button(box, "SKILLS  (%d to spend)" % sim.points(), show_skills)
 	_button(box, "BAG", show_bag)
+	_copy_button(box)
 	_button(box, "MAIN MENU", func() -> void:
-		_level(sim.cls, sim.depth + 1, sim.carry())
+		var carry := sim.carry()
+		var cls := sim.cls
+		var depth := sim.depth + 1
+		_level(cls, depth, carry)
 		show_main())
 
 
@@ -596,12 +836,82 @@ func show_death() -> void:
 		var c := sim.carry()
 		c.gold = sim.gold - lost
 		_level(sim.cls, sim.depth, c), true)
+	_copy_button(box)
 	_button(box, "MAIN MENU", show_main)
+
+
+func _copy_button(box: Container) -> void:
+	if _replay_code == "":
+		return
+	var b := _button(box, "COPY THE REPLAY CODE", func() -> void: DisplayServer.clipboard_set(_replay_code))
+	b.pressed.connect(func() -> void: b.text = "COPIED")
+
+
+# ---------------------------------------------------------------- the asset sheet and the demo scene
+
+func show_sheet(back: Callable) -> void:
+	_close()
+	_page = "sheet"
+	away = true
+	world.visible = false
+	hud.visible = false
+	_sheet_node = Sheet.new()
+	_sheet_node.entries = Assets.entries()
+	_sheet_node.ground = Assets.ground
+	if back.is_valid():
+		_sheet_node.closed = func() -> void:
+			_sheet_node.queue_free()
+			_sheet_node = null
+			_page = ""
+			world.visible = true
+			away = sim == null or held
+			back.call()
+	_layer.add_child(_sheet_node)
+
+
+## one composed moment from the real game, the same on every load: fixed seed, creatures set by hand, frozen
+func _demo_scene() -> void:
+	away = false
+	sim = Sim.new()
+	sim.setup(12, Sim.SAMURAI, 1, {})
+	world.start(sim)
+	hud.start()
+	var places := [[Sim.CREEPER, 2.6, 1.2], [Sim.CREEPER, 3.3, -0.4], [Sim.HUSK, -2.8, -1.0], [Sim.BRUTE, 4.2, -2.6], [Sim.SPITTER, -4.2, 1.6], [Sim.CROW, 1.2, -3.0], [Sim.BOAR, -3.6, -3.0], [Sim.CREEPER, -2.0, 2.2]]
+	for i in sim.mobs.size():
+		var m: Sim.Mob = sim.mobs[i]
+		if i < places.size():
+			m.kind = places[i][0]
+			m.x = sim.x + float(places[i][1])
+			m.y = sim.y + float(places[i][2])
+			m.awake = true
+		else:
+			m.x = -90.0
+	var it := Loot.roll(sim.rng, 999, 0, 3, 1.0)
+	sim.drops.append([sim.x + 1.5, sim.y + 2.2, 0, it])
+	sim.drops.append([sim.x - 1.2, sim.y + 1.6, 9, null])
+	sim.fx = 1.0
+	sim.fy = 0.0
+	world.calm = true                        # nothing moves with the clock
+	for n in 3:
+		world.update(0.0)
 
 
 # ---------------------------------------------------------------- keys that work everywhere
 
+func _input(e: InputEvent) -> void:
+	if demo == "scene" or _sheet_node != null:
+		return
+	if replay != null and page == "" and e.is_pressed() and not e.is_echo() and (e is InputEventKey or e is InputEventJoypadButton or e is InputEventMouseButton or e is InputEventScreenTouch):
+		_end_replay()
+		get_viewport().set_input_as_handled()
+
+
 func _unhandled_input(e: InputEvent) -> void:
+	if demo != "" or _sheet_node != null:
+		return
+	if menu.page != "" and e.is_action_pressed("ui_cancel"):
+		menu.back()
+		return
 	if e is InputEventKey and e.pressed and not e.echo:
 		match e.physical_keycode:
 			KEY_T:
@@ -617,30 +927,30 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_ESCAPE, KEY_P:
 				if page == "":
 					pause()
-				elif page in ["pause", "bag", "tuning", "skills", "shop"] and not sim.lit:
+				elif _page in ["bag", "skills", "shop"] and not sim.lit:
 					_close()
-				elif page == "help":
-					show_main()
+				elif page == "pause":
+					menu.back()
 			KEY_I, KEY_B:
 				if playing():
 					show_bag()
 				elif page == "bag" and not sim.lit:
 					_close()
 			KEY_F1, KEY_K:
-				if playing():
+				if page == "tuning":
+					menu.back()
+				elif playing() or page == "pause" or page == "main":
 					show_tuning()
-					get_tree().paused = true
-				elif page == "tuning":
-					_close()
 			KEY_F3, KEY_L:
-				cfg.v.fps = not cfg.v.fps
-				_apply_settings()
+				menu.prefs.video.fps = not menu.prefs.video.fps
+				menu.prefs.save()
+				menu.apply_prefs()
 	elif e is InputEventJoypadButton and e.pressed:
 		if e.button_index == JOY_BUTTON_START:
 			if page == "":
 				pause()
 			elif page == "pause":
-				_close()
+				menu.back()
 		elif e.button_index == JOY_BUTTON_BACK and playing():
 			show_bag()
 		elif e.button_index == JOY_BUTTON_DPAD_LEFT and playing():
@@ -650,5 +960,5 @@ func _unhandled_input(e: InputEvent) -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and playing() and bot == null and not touch.forced:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and keep and replay == null and playing() and bot == null and not touch.forced:
 		pause()

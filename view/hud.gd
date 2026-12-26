@@ -6,7 +6,6 @@ const Map := preload("res://rules/map.gd")
 
 var app
 var world
-var show_fps := false
 var step_ms := 0.0
 var _numbers: Array = []                 ## [world x, world y, text, age, colour, size]
 var _messages: Array = []                ## [text, age, colour]
@@ -72,7 +71,7 @@ func _reveal(sim: Sim) -> void:
 
 
 func _process(dt: float) -> void:
-	visible = app.sim != null and app.page != "main"
+	visible = app.sim != null and not app.away and app.demo == ""
 	if not visible:
 		return
 	if app.playing():
@@ -100,7 +99,7 @@ func _draw() -> void:
 		return
 	var sim: Sim = app.sim
 	var touch: bool = app.touch.enabled
-	if _hurt > 0.0 and not app.cfg.v.calm:
+	if _hurt > 0.0 and not app.menu.prefs.video.calm:
 		draw_rect(Rect2(0, 0, 1920, 1080), Color(Look.DANGER, _hurt * 0.55), false, 18.0)
 	for n: Array in _numbers:
 		var p: Vector2 = world.camera.unproject_position(Vector3(n[0], 1.6 + float(n[3]) * 1.4, n[1]))
@@ -165,5 +164,5 @@ func _draw() -> void:
 	if _age < 14.0 and sim.depth == 1:
 		var line := "Left thumb: walk.   ATTACK: hold it. The game aims for you." if touch else "WASD or click to walk.   Click an enemy (or hold Shift) to attack.   I: bag   T: skills"
 		Look.text(self, Vector2(960, 330 if touch else 950), line, 30, Color(Look.TEXT, clampf(14.0 - _age, 0.0, 1.0)), 1)
-	if show_fps:
-		Look.text(self, Vector2(1890, 46), "%d fps   step %.2f ms   foes %d" % [Engine.get_frames_per_second(), step_ms, sim.mobs.size()], 24, Look.OK, 2)
+	if app.replay != null:
+		Look.text(self, Vector2(1890, 46), "REPLAY", 34, Look.GOLD, 2)

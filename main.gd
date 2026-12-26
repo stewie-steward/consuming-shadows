@@ -1,5 +1,5 @@
 extends Node
-## Start. Without options the game opens. For tests: --selftest=N, --play=input|demo, --shots=folder, --touch
+## Start. Without options the game opens. For tests: --selftest=N, --play=input|demo, --shots=folder, --touch, --demo (asset sheet), --demo=scene, --theme=samurai|retro
 const App := preload("res://view/app.gd")
 const Robot := preload("res://tests/robot.gd")
 const Selftest := preload("res://tests/selftest.gd")
@@ -18,7 +18,9 @@ func _ready() -> void:
 			get_tree().quit(0 if ok else 1)
 		return
 	var app := App.new()
-	app.keep = not o.has("--play")
+	app.demo = str(o.get("--demo", ""))
+	app.demo_theme = str(o.get("--theme", ""))
+	app.keep = not o.has("--play") and app.demo == ""
 	app.touch.enabled = o.has("--touch")
 	app.touch.forced = app.touch.enabled
 	add_child(app)
@@ -28,3 +30,8 @@ func _ready() -> void:
 		r.mode = o["--play"]
 		r.shots = o.get("--shots", "")
 		add_child(r)
+	elif app.demo != "" and o.has("--shots"):   # a picture of the sheet or the scene, then end
+		await get_tree().create_timer(1.5).timeout
+		var name_ := "demo_%s_%s.png" % ["scene" if app.demo == "scene" else "sheet", app.cfg.v.theme]
+		get_viewport().get_texture().get_image().save_png(str(o["--shots"]).path_join(name_))
+		get_tree().quit()
