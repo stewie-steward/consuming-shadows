@@ -781,6 +781,8 @@ func _die(m: Mob) -> void:
 		drops.append([m.x, m.y, int(coins * 1.6) if has_power("cat") else coins, null])
 	var chance := 1.0 if m.kind == BRUTE or m.kind == ECLIPSE else (0.3 if m.kind == MOTHER else 0.045)
 	var pieces := 3 if m.kind == ECLIPSE else 1
+	if depth == 1 and next_item == 1 and kills >= 8:
+		chance = 1.0                          # the first piece of gear comes early in a new run
 	for i in pieces:
 		if rng.next() < chance:
 			var it := _roll(0.3 if m.kind == ECLIPSE else (0.25 if m.kind == BRUTE else 0.0))

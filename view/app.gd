@@ -832,7 +832,7 @@ func show_cleared() -> void:
 
 
 func show_death() -> void:
-	var box := _open("death", "THE DARK TAKES YOU")
+	var box := _open("death", "THE DARK TAKES YOU", 1000.0)
 	var lost := sim.gold / 5
 	_label(box, "You wake at the last lantern. %d gold is gone, your gear stays." % lost, 30)
 	_button(box, "TRY THIS PROVINCE AGAIN", func() -> void:

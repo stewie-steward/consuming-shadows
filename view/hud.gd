@@ -14,6 +14,9 @@ var _seen_tex: ImageTexture
 var _seen_at := Vector2i(-1, -1)
 var _hurt := 0.0
 var _age := 0.0
+var _tip := ""                          ## the advice on screen, and how long it has been there
+var _tip_age := 0.0
+var _told := {}
 
 
 func _ready() -> void:
@@ -29,6 +32,8 @@ func start() -> void:
 	_seen_at = Vector2i(-1, -1)
 	_age = 0.0
 	_hurt = 0.0
+	_tip = ""
+	_told.clear()
 
 
 func say(text: String, col := Look.TEXT) -> void:
@@ -84,7 +89,50 @@ func _process(dt: float) -> void:
 		_numbers = _numbers.filter(func(n: Array) -> bool: return n[3] < 0.7)
 		_messages = _messages.filter(func(m: Array) -> bool: return m[1] < 4.0)
 		_reveal(app.sim)
+		_tips(app.sim, dt)
 	queue_redraw()
+
+
+## one short piece of advice when it is first needed: the first enemy, the first hit, the first low life
+func _tips(sim: Sim, dt: float) -> void:
+	_tip_age += dt
+	var low: bool = sim.hp < sim.max_hp * 0.55 and not _told.has("tea")   # the tea cannot wait
+	if sim.depth != 1 or app.bot != null or (_tip != "" and _tip_age < 5.0 and not low):
+		return
+	_tip = ""
+	var touch: bool = app.touch.enabled
+	var near := false
+	for m in sim.mobs:
+		if not m.dead and m.awake and Vector2(m.x - sim.x, m.y - sim.y).length() < 9.0:
+			near = true
+			break
+	if low:
+		_told["tea"] = true
+		_tip = "Low life! Heal with your tea: " + ("tap TEA." if touch else "press Q.")
+	elif near and not _told.has("dodge"):
+		_told["dodge"] = true
+		_tip = "Enemies! " + ("DODGE" if touch else "Space") + " rolls you out of the way of a blow."
+	elif sim.hp < sim.max_hp and not _told.has("hit"):
+		_told["hit"] = true
+		var guard := "BLOCK" if sim.cls == Sim.SAMURAI else "VOLLEY"
+		_tip = (guard if touch else "Right click") + (": block, and throw the attacker back if you time it." if sim.cls == Sim.SAMURAI else ": a volley that holds them off.")
+	_tip_age = 0.0
+
+
+## an arrow at the edge of the picture towards the lantern, as long as it is out of sight
+func _lantern_arrow(sim: Sim) -> void:
+	var to := Vector2(sim.map.end_x - sim.x, sim.map.end_y - sim.y)
+	if to.length() < 2.0:
+		return
+	var at: Vector3 = Vector3(sim.map.end_x, 1.5, sim.map.end_y)
+	if not world.camera.is_position_behind(at) and Rect2(120, 150, 1680, 700).has_point(world.camera.unproject_position(at)):
+		return
+	var here := Vector3(sim.x, 1.0, sim.y)
+	var dir: Vector2 = (world.camera.unproject_position(here + Vector3(to.x, 0, to.y).normalized() * 2.0) - world.camera.unproject_position(here)).normalized()
+	var p := Vector2(960, 520) + Vector2(dir.x * 620.0, dir.y * 320.0)
+	var side := dir.orthogonal()
+	draw_colored_polygon(PackedVector2Array([p + dir * 34.0, p - dir * 14.0 + side * 26.0, p - dir * 14.0 - side * 26.0]), Look.GOLD)
+	Look.text(self, p + Vector2(0, 62), "LANTERN", 24, Look.GOLD, 1)
 
 
 func _bar(r: Rect2, part: float, col: Color) -> void:
@@ -116,6 +164,9 @@ func _draw() -> void:
 	Look.text(self, Vector2(74, 108), "%d" % sim.gold, 32, Look.GOLD)
 	Look.round_icon(self, Vector2(250, 97), 20.0, "a_tea")
 	Look.text(self, Vector2(278, 108), "%d" % sim.teas, 32, Look.OK)
+	if not touch:
+		Look.panel(self, Rect2(308, 82, 34, 32), Color(Look.BG1, 0.85), Color(Look.OK, 0.8), 2.0, 6.0)
+		Look.text(self, Vector2(325, 107), "Q", 24, Look.TEXT, 1)
 	if not sim.bag.is_empty():
 		Look.text(self, Vector2(370, 108), "BAG %d" % sim.bag.size(), 32, Look.ACCENT)
 
@@ -134,7 +185,11 @@ func _draw() -> void:
 	draw_rect(mr, Color(Look.BG2, 0.45))
 	draw_texture_rect(_seen_tex, mr, false)
 	var s := mr.size.x / Map.W
-	draw_circle(mr.position + Vector2(sim.map.end_x, sim.map.end_y) * s, 6.0, Look.GOLD)
+	var goal_at := mr.position + Vector2(sim.map.end_x, sim.map.end_y) * s
+	draw_circle(goal_at, 7.0, Look.GOLD)
+	draw_arc(goal_at, 11.0, 0.0, TAU, 20, Look.GOLD, 2.0)
+	Look.text(self, Vector2(mr.position.x, mr.end.y + 24), "Gold ring: the lantern", 20, Look.MUTED)
+	_lantern_arrow(sim)
 	draw_circle(mr.position + Vector2(sim.x, sim.y) * s, 5.0, Look.DANGER)
 	if sim.has_trader:
 		draw_circle(mr.position + Vector2(sim.trader_x, sim.trader_y) * s, 4.0, Look.OK)
@@ -164,5 +219,7 @@ func _draw() -> void:
 	if _age < 14.0 and sim.depth == 1:
 		var line := "Left thumb: walk.   ATTACK: hold it. The game aims for you." if touch else "WASD or click to walk.   Click an enemy (or hold Shift) to attack.   I: bag   T: skills"
 		Look.text(self, Vector2(960, 330 if touch else 950), line, 30, Color(Look.TEXT, clampf(14.0 - _age, 0.0, 1.0)), 1)
+	if _tip != "" and _tip_age < 5.0:
+		Look.text(self, Vector2(960, 390 if touch else 890), _tip, 32, Color(Look.GOLD, clampf(5.0 - _tip_age, 0.0, 1.0)), 1)
 	if app.replay != null:
 		Look.text(self, Vector2(1890, 46), "REPLAY", 34, Look.GOLD, 2)
