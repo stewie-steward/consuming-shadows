@@ -46,7 +46,8 @@ func event(e: Array) -> void:
 	match str(e[0]):
 		"hit":
 			if _numbers.size() < 40:
-				_numbers.append([e[1], e[2], str(e[3]), 0.0, Look.TEXT, 30])
+				var tick: bool = e.size() > 5          # a lasting zone hitting again and again
+				_numbers.append([e[1], e[2], str(e[3]), 0.0, Color("ffb066") if tick else Look.TEXT, 22 if tick else 30])
 		"hurt":
 			_hurt = 1.0
 			_numbers.append([e[1], e[2], str(e[3]), 0.0, Look.DANGER, 40])

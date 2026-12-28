@@ -538,6 +538,8 @@ func _draw_mobs() -> void:
 			er *= 1.7
 		if m.hurt > 0.0:
 			col = Color.WHITE
+		elif m.scorch > 0.0:
+			col = Color("ff9a3a")
 		_embers.multimesh.set_instance_transform(n, Transform3D(Basis().scaled(Vector3.ONE * er), Vector3(m.x, sy * 1.25, m.y) + front))
 		_embers.multimesh.set_instance_color(n, col)
 		_life_bar(m, sy * 1.92, tall * 0.5)
@@ -632,7 +634,9 @@ func event(e: Array) -> void:
 		"rain":
 			_fx_mesh(_arc(float(e[3]) - 0.12, float(e[3]), PI), Color(0.6, 0.9, 1.0, 0.7), Vector3(e[1], 0.1, e[2]), 1.8, 0.0)
 		"burst":                                  # each pulse of a zone: a soft ripple on the ground (no upright bars)
-			_fx_mesh(_arc(float(e[3]) - 0.18, float(e[3]), PI), Color(0.9, 0.95, 1.0, 0.18 if calm else 0.3), Vector3(e[1], 0.1, e[2]), 0.2, 0.0)
+			var fire := int(e[4]) == 1
+			var ripple := Color(1.0, 0.45, 0.12, 0.2 if calm else 0.38) if fire else Color(0.6, 0.85, 1.0, 0.14 if calm else 0.24)
+			_fx_mesh(_arc(float(e[3]) - 0.18, float(e[3]), PI), ripple, Vector3(e[1], 0.1, e[2]), 0.2, 0.0)
 		"snare":
 			_fx_mesh(_arc(0.4, float(e[3]), PI), Color(0.45, 1.0, 0.75, 0.45), Vector3(e[1], 0.12, e[2]), 0.7, 0.05)
 		"slam":

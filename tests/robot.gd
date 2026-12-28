@@ -78,6 +78,8 @@ func _run() -> void:
 		await _input_test()
 	elif mode == "crowd":
 		await _crowd()
+	elif mode == "ember":
+		await _ember()
 	elif mode == "zones":
 		await _zones()
 	else:
@@ -338,6 +340,47 @@ func _zones() -> void:
 
 
 ## pictures of a crowd around the hero, to judge the look
+## a sword with Ember Tongue: the third cut leaves fire; enemies standing in it must not flash white again and again
+func _ember() -> void:
+	app.fixed_seed = 12
+	app.new_run(0)
+	var sim: Sim = app.sim
+	sim.gear["weapon"] = {"name": "Ember Tongue", "cls": 0, "slot": "weapon", "icon": "i_nodachi", "power": "ember", "rank": 0}
+	var foes: Array = []
+	for i in 4:
+		var m: Sim.Mob = sim.mobs[i]
+		m.x = sim.x + 1.3 + (i % 2) * 0.6
+		m.y = sim.y + (i - 1.5) * 0.45
+		m.stun = 60.0
+		m.max_hp = 100000.0
+		m.hp = 80000.0
+		foes.append(m)
+	await _wait(0.3)
+	var at: Vector2 = app.world.camera.unproject_position(Vector3(foes[1].x, 0.7, foes[1].y))
+	sim.combo = 1                               # the next cut is the third
+	sim.combo_time = 5.0
+	_mouse(at, true)
+	var fire := false
+	var warm := 0
+	var shot_n := 0
+	for f in 360:
+		await get_tree().process_frame
+		if not fire and sim.combo_time < 4.0:
+			sim.combo_time = 5.0
+		if not sim.zones.is_empty():
+			fire = true
+		for m: Sim.Mob in foes:
+			if m.scorch > 0.0:
+				warm += 1
+		if fire and not sim.zones.is_empty() and f % 25 == 0 and shot_n < 3:
+			await _shot("ember%d" % shot_n)
+			shot_n += 1
+	_mouse(at, false)
+	_check(fire, "the third cut of Ember Tongue leaves a fire zone")
+	_check(warm > 0, "enemies in the fire glow warm (%d frames)" % warm)
+	await _wait(0.3)
+
+
 func _crowd() -> void:
 	for cls in 2:
 		app.fixed_seed = 12

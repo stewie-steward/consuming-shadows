@@ -82,6 +82,7 @@ class Mob:
 	var kx := 0.0
 	var ky := 0.0
 	var hurt := 0.0
+	var scorch := 0.0                    ## burning from a ground zone (looks only, no rule uses it)
 	var dead := false
 	var leap := 0.0                      ## crawler in the air
 	var lx := 0.0
@@ -121,7 +122,7 @@ var next_item := 1
 var mobs: Array[Mob] = []
 var shots: Array = []                    ## [x, y, vx, vy, damage, life, friendly, pierce, hit ids, kind]
 var drops: Array = []                    ## [x, y, gold, item or null]
-var zones: Array = []                    ## [x, y, radius, time, delay, damage]
+var zones: Array = []                    ## [x, y, radius, time, delay, damage, look] (look 1 = fire, only for drawing)
 var events: Array = []                   ## [name, x, y, a, b] of the last step, for picture and sound
 var cd_attack := 0.0
 var cd_alt := 0.0
@@ -613,7 +614,7 @@ func _samurai(o: Order) -> void:
 		_sweep(reach, -0.15 if third else 0.35, 24.0 if third else 14.0, 0.35 if third else 0.12)
 		cd_attack = 0.5 if third else 0.3
 		if third and has_power("ember"):
-			zones.append([x + fx * 1.8, y + fy * 1.8, 1.7, 1.2, 0.2, 9.0])
+			zones.append([x + fx * 1.8, y + fy * 1.8, 1.7, 1.2, 0.2, 9.0, 1])
 		events.append(["slash3" if third else "slash", x, y, fx, fy])
 
 
@@ -815,6 +816,7 @@ func _mobs() -> void:
 		if m.dead:
 			continue
 		m.hurt = maxf(0.0, m.hurt - DT)
+		m.scorch = maxf(0.0, m.scorch - DT)
 		var dx := x - m.x
 		var dy := y - m.y
 		var d := sqrt(dx * dx + dy * dy)
@@ -1082,10 +1084,17 @@ func _zones() -> void:
 		z[4] -= DT
 		if z[4] <= 0.0:
 			z[4] = 0.3
-			events.append(["burst", z[0], z[1], z[2], 0])
+			events.append(["burst", z[0], z[1], z[2], z[6] if z.size() > 6 else 0])
 			for m in mobs:
 				if not m.dead and _near(m, z[0], z[1], z[2]):
+					var was: float = m.hurt
+					var at := events.size()
 					_hit(m, _damage(z[5]), 0.0, 0.0, 0.1)
+					if z[3] > 0.1:                  # a lasting zone ticking again and again must not strobe white
+						events[at].append(1)        # tells the screen: a tick, show it small and warm
+						if not m.dead:
+							m.hurt = was
+							m.scorch = 0.2
 		z[3] -= DT
 		if z[3] > 0.0:
 			keep.append(z)

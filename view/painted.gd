@@ -449,6 +449,8 @@ func _draw_mobs() -> void:
 		if m.hurt > 0.0:
 			swell = 0.9
 			tint = Color(3.5, 3.5, 4.0)
+		elif m.scorch > 0.0:                # burning in a zone: a warm glow, never white
+			tint = Color(1.9, 1.0, 0.55)
 		var tall: float = TALL[k] * (0.9 + fposmod(m.id * 0.137, 0.2))
 		var high := absf(sin(t * 0.7)) * 0.08
 		if k == Sim.WISP:
