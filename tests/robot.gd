@@ -358,8 +358,11 @@ func _crowd() -> void:
 			m.stun = 60.0
 			if n == 4:
 				m.kind = Sim.BRUTE
+			m.max_hp = maxf(m.max_hp, 1.0)
+			m.hp = m.max_hp * [1.0, 0.75, 0.5, 0.25, 0.6, 1.0, 0.9, 0.35][n % 8]   # full ones get no life bar
 			n += 1
 		await _wait(0.6)
+		_check(app.world._bar_n > 0 and app.world._bar_n < n, "hurt creatures show a life bar, full ones do not (%d of %d)" % [app.world._bar_n, n])
 		await _shot("crowd%d" % cls)
 
 

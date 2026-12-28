@@ -463,6 +463,7 @@ func _draw_mobs() -> void:
 		sprite.scale = Vector3(swell * (1.0 - breathe), swell * (1.0 + breathe), 1.0)
 		sprite.position = Vector3(m.x, high, m.y)
 		sprite.visible = true
+		_life_bar(m, high + tall * swell * (1.0 + breathe), tall * 0.45)
 		var r: float = float(Sim.KINDS[k][2]) * 2.1
 		_shadows.multimesh.set_instance_transform(s, Transform3D(Basis().scaled(Vector3(r, 1, r * 0.75)), Vector3(m.x, 0.03, m.y)))
 		_shadows.multimesh.set_instance_color(s, Color.WHITE)

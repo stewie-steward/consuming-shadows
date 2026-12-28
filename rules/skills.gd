@@ -14,7 +14,7 @@ const LIST := [
 	{"id": "draw", "cls": 1, "col": 0, "row": 3, "max": 3, "name": "Quick draw", "text": "full draw 15% faster"},
 	{"id": "life", "cls": -1, "col": 1, "row": 0, "max": 5, "name": "Vigour", "text": "+18 life"},
 	{"id": "thorns", "cls": -1, "col": 1, "row": 1, "max": 4, "name": "Armour thorns", "text": "melee attackers bleed for it"},
-	{"id": "reflect", "cls": -1, "col": 1, "row": 2, "max": 4, "name": "Magic reflection", "text": "ranged attackers get it back"},
+	{"id": "reflect", "cls": -1, "col": 1, "row": 2, "max": 4, "name": "Magic reflection", "text": "ranged attackers get it back; gear adds a few %"},
 	{"id": "parry", "cls": 0, "col": 1, "row": 3, "max": 3, "name": "Patient guard", "text": "block holds 0.1 s longer"},
 	{"id": "dash", "cls": 0, "col": 1, "row": 4, "max": 3, "name": "Long dash", "text": "dash goes further and cuts harder"},
 	{"id": "rain", "cls": 1, "col": 1, "row": 3, "max": 3, "name": "Cloudburst", "text": "arrow rain wider and longer"},

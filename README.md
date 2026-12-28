@@ -12,7 +12,7 @@ This is an early test version. Two looks in Settings > Game: painted and retro (
 - Kills give experience. Each level is a point for the skill tree: longer whirlwind, armour thorns, magic reflection, bigger volley and more.
 - A trader waits at the start of the province after each Void. He sells gear, unseen pieces and tea for gold.
 - Find the lantern, cut down its guards and stand beside it: it lights again and the colour returns.
-- The Unlit leave gold and gear. Gear in four ranks changes your damage, life, speed, critical hits and skills; thirteen named pieces change how you fight. Armour thorns hurt whoever hits you up close; magic reflection hurts whoever hits you from afar.
+- The Unlit leave gold and gear. Gear in four ranks changes your damage, life, speed, critical hits and skills; thirteen named pieces change how you fight. Armour thorns hurt whoever hits you up close; magic reflection hurts whoever hits you from afar (it comes from the skill; gear adds only a few percent). Creatures that lost life show a violet life bar.
 - Side chambers off the path hold more of the Unlit.
 - A creature that swells and glows red is about to strike.
 - If you fall you try the province again. You lose a fifth of your gold and keep your gear.

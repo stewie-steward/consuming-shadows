@@ -20,6 +20,29 @@ static func _play(seed_value: int, cls: int, steps: int, mercy: bool) -> Sim:
 	return sim
 
 
+## magic reflection: the skill gives the damage, gear only a few percent of it
+static func _reflect() -> bool:
+	var sim := Sim.new()
+	sim.setup(5, 0)
+	var piece := {"slot": "charm", "power": "", "reflect": 25}
+	var many := {"slot": "head", "power": "", "reflect": 400}
+	var ok := true
+	if sim.reflect_power() != 0.0:
+		print("FAIL reflection without skill or gear")
+		ok = false
+	sim.ranks["reflect"] = 4
+	var base := sim.reflect_power()
+	sim.gear["charm"] = piece
+	var geared := sim.reflect_power()
+	sim.gear["head"] = many
+	var capped := sim.reflect_power()
+	if not (geared > base and geared <= base * 1.26 and capped <= base * 1.31):
+		print("FAIL reflection: skill %.1f, with gear %.1f, capped %.1f" % [base, geared, capped])
+		ok = false
+	print("SELFTEST reflection: rank 4 skill %.1f, with a +25%% piece %.1f, at the cap %.1f" % [base, geared, capped])
+	return ok
+
+
 static func run(matches: int) -> bool:
 	var ok := true
 	for s in 600:
@@ -31,6 +54,7 @@ static func run(matches: int) -> bool:
 				print("FAIL map %d: a room cannot be reached" % s)
 				ok = false
 	print("SELFTEST maps 600 checked over 9 zones")
+	ok = _reflect() and ok
 	for cls in 2:
 		var a := _play(11, cls, 3600, false)
 		var b := _play(11, cls, 3600, false)

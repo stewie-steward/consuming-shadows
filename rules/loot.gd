@@ -6,7 +6,7 @@ const YUMI := 1
 const SLOTS: Array[String] = ["weapon", "head", "body", "hands", "feet", "charm"]
 const RANKS: Array[String] = ["plain", "fine", "rare", "named"]
 const PROPS: Array[String] = ["dmg", "life", "speed", "crit", "haste", "thorns", "reflect"]
-const PROP_NAMES := {"dmg": "damage %", "life": "life", "speed": "speed %", "crit": "critical %", "haste": "faster skills %", "thorns": "armour thorns", "reflect": "magic reflection"}
+const PROP_NAMES := {"dmg": "damage %", "life": "life", "speed": "speed %", "crit": "critical %", "haste": "faster skills %", "thorns": "armour thorns", "reflect": "magic reflection %"}
 ## slot -> for each hero a list of [name, icon]
 const BASE := {
 	"weapon": [[["Katana", "i_katana"], ["Nodachi", "i_nodachi"], ["Wakizashi", "i_wakizashi"]], [["Yumi", "i_yumi"], ["Hankyu", "i_hankyu"], ["War bow", "i_yumi"]]],
@@ -72,11 +72,9 @@ static func roll(rng: Rng, id: int, cls: int, depth: int, boost: float, owned: A
 		var v := 2 + rng.below(5) + rank
 		if p == "life" or p == "thorns":
 			v *= 3
-		if p == "reflect":
-			v *= 4
 		if p == "speed":
 			v = mini(v, 6)
-		it[p] = int(it[p]) + int(v * (k if p in ["dmg", "life", "thorns", "reflect"] else 1.0))
+		it[p] = int(it[p]) + int(v * (k if p in ["dmg", "life", "thorns"] else 1.0))
 	var kinds: Array = BASE[slot][cls]
 	var base: Array = kinds[rng.below(kinds.size())]
 	it.name = "%s %s" % [FIRST[rng.below(FIRST.size())], base[0]]
@@ -88,7 +86,7 @@ static func roll(rng: Rng, id: int, cls: int, depth: int, boost: float, owned: A
 		if named.power == "oni":
 			it.thorns = int(it.thorns) + int(14 * k)
 		if named.power == "mirror":
-			it.reflect = int(it.reflect) + int(20 * k)
+			it.reflect = int(it.reflect) + 25
 	return it
 
 
@@ -97,7 +95,7 @@ static func icon(it: Dictionary) -> String:
 
 
 static func score(it: Dictionary) -> int:
-	return int(it.dmg) * 3 + int(it.life) + int(it.speed) * 3 + int(it.crit) * 3 + int(it.haste) * 2 + int(it.get("thorns", 0)) + int(it.get("reflect", 0)) + (30 if it.power != "" else 0)
+	return int(it.dmg) * 3 + int(it.life) + int(it.speed) * 3 + int(it.crit) * 3 + int(it.haste) * 2 + int(it.get("thorns", 0)) + int(it.get("reflect", 0)) * 2 + (30 if it.power != "" else 0)
 
 
 static func value(it: Dictionary) -> int:

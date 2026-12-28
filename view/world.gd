@@ -43,6 +43,8 @@ var _floor := MultiMeshInstance3D.new()
 var _walls := MultiMeshInstance3D.new()
 var _bodies: Array[MultiMeshInstance3D] = []
 var _embers: MultiMeshInstance3D
+var _bars: MultiMeshInstance3D           ## violet life bars over hurt creatures
+var _bar_n := 0
 var _arrows: MultiMeshInstance3D
 var _spit: MultiMeshInstance3D
 var _gold: MultiMeshInstance3D
@@ -101,6 +103,7 @@ func _ready() -> void:
 		m.rim_tint = 1.0
 		_bodies.append(_multi(tar, m, MAX_MOBS, false))
 	_embers = _multi(ball, _glow(Color.WHITE), MAX_MOBS, true)
+	_bars = _multi(_bar_mesh(), _bar_mat(), MAX_MOBS, true)
 	_arrows = _multi(_box(0.07, 0.07, 0.8), _glow(Color.WHITE), 120, true)
 	_spit = _multi(ball, _glow(Color.WHITE), 120, true)
 	_gold = _multi(_flat_icon(0.62), _icon_mat("i_gold"), 200, false)
@@ -443,7 +446,9 @@ func update(dt: float) -> void:
 			_weapon.rotation.y = a * _swing_side
 	else:
 		_weapon.position.z = -0.55 + sim.charge * 0.12
+	_bar_n = 0
 	_draw_mobs()
+	_bars.multimesh.visible_instance_count = _bar_n
 	_draw_things()
 	var lit := 1.0 if sim.lit else sim.lantern
 	_colour = move_toward(_colour, 1.0 if sim.lit else 0.0, dt * 0.6)
@@ -452,6 +457,54 @@ func update(dt: float) -> void:
 	_lantern_core.albedo_color = Color("241a3a").lerp(Color("ffd98a"), lit)
 	_lantern_light.light_energy = lit * 3.0 + 0.001
 	_step_fx(dt)
+
+
+const BAR := """shader_type spatial;
+render_mode unshaded, cull_disabled;
+varying float frac;
+void vertex() {
+	frac = COLOR.r;
+	vec3 origin = MODEL_MATRIX[3].xyz;
+	float sx = length(MODEL_MATRIX[0].xyz);
+	float sy = length(MODEL_MATRIX[1].xyz);
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(vec4(INV_VIEW_MATRIX[0].xyz * sx, 0.0), vec4(INV_VIEW_MATRIX[1].xyz * sy, 0.0), vec4(INV_VIEW_MATRIX[2].xyz, 0.0), vec4(origin, 1.0));
+}
+void fragment() {
+	float bx = 0.035;
+	float by = 0.2;
+	bool inside = UV.x > bx && UV.x < 1.0 - bx && UV.y > by && UV.y < 1.0 - by;
+	float at = (UV.x - bx) / (1.0 - 2.0 * bx);
+	vec3 c = vec3(0.04, 0.02, 0.07);
+	if (inside) {
+		c = at <= frac ? vec3(0.66, 0.28, 1.0) : vec3(0.17, 0.1, 0.25);
+	}
+	ALBEDO = c;
+}
+"""
+
+
+func _bar_mesh() -> QuadMesh:
+	var q := QuadMesh.new()
+	q.size = Vector2(1, 1)
+	return q
+
+
+func _bar_mat() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = BAR
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	return m
+
+
+## a violet life bar above a creature that has lost life (none at full life); `top` is the height of its head
+func _life_bar(m: Sim.Mob, top: float, width: float) -> void:
+	if m.dead or m.hp <= 0.0 or m.hp >= m.max_hp or _bar_n >= MAX_MOBS:
+		return
+	var w := clampf(width, 0.7, 1.8)
+	_bars.multimesh.set_instance_transform(_bar_n, Transform3D(Basis().scaled(Vector3(w, 0.15, 1.0)), Vector3(m.x, top + 0.22, m.y)))
+	_bars.multimesh.set_instance_color(_bar_n, Color(clampf(m.hp / m.max_hp, 0.0, 1.0), 0, 0, 1))
+	_bar_n += 1
 
 
 func _draw_mobs() -> void:
@@ -487,6 +540,7 @@ func _draw_mobs() -> void:
 			col = Color.WHITE
 		_embers.multimesh.set_instance_transform(n, Transform3D(Basis().scaled(Vector3.ONE * er), Vector3(m.x, sy * 1.25, m.y) + front))
 		_embers.multimesh.set_instance_color(n, col)
+		_life_bar(m, sy * 1.92, tall * 0.5)
 		n += 1
 	for k in Sim.KIND_COUNT:
 		_bodies[k].multimesh.visible_instance_count = counts[k]

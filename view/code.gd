@@ -4,7 +4,7 @@ extends RefCounted
 const Sim := preload("res://rules/sim.gd")
 const Look := preload("res://view/look.gd")
 const PREFIX := "CNS"
-const RULES := 2                          ## goes up with every change of the rules: older codes are then refused
+const RULES := 3                          ## goes up with every change of the rules: older codes are then refused
 const LONGEST := 90000                    ## steps a code may have
 const FLAGS: Array[String] = ["attack", "alt", "skill1", "skill2", "dodge", "tea", "has_goto", "best", "forget", "gamble", "refill"]
 

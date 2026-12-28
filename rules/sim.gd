@@ -348,9 +348,9 @@ func thorns_power() -> float:
 	return (stat("thorns") + 8.0 * rank("thorns") * (1.0 + 0.25 * (depth - 1))) * (2.0 if has_power("oni") else 1.0)
 
 
-## damage that goes back to whoever hits from far off
+## damage that goes back to whoever hits from far off: it comes from the skill, gear only adds a few percent of it (at most 30, which also tames pieces from kept runs)
 func reflect_power() -> float:
-	return (stat("reflect") + 14.0 * rank("reflect") * (1.0 + 0.25 * (depth - 1))) * (2.0 if has_power("mirror") else 1.0)
+	return 16.0 * rank("reflect") * (1.0 + 0.25 * (depth - 1)) * (1.0 + 0.01 * minf(float(stat("reflect")), 30.0)) * (2.0 if has_power("mirror") else 1.0)
 
 
 func _refresh_stats() -> void:
