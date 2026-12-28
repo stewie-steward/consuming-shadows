@@ -631,10 +631,8 @@ func event(e: Array) -> void:
 			_fx_mesh(_arc(0.3, 1.6, PI), Color(0.85, 1.0, 1.0, 0.25 if calm else 0.85), at, 0.25, 1.2)
 		"rain":
 			_fx_mesh(_arc(float(e[3]) - 0.12, float(e[3]), PI), Color(0.6, 0.9, 1.0, 0.7), Vector3(e[1], 0.1, e[2]), 1.8, 0.0)
-		"burst":
-			for i in 7:
-				var o := Vector3(sin(i * 2.4) * float(e[3]) * (i / 7.0), 1.0, cos(i * 2.4) * float(e[3]) * (i / 7.0))
-				_fx_mesh(_box(0.06, 1.1, 0.06), Color(0.9, 0.95, 1.0, 0.8), Vector3(e[1], 0, e[2]) + o, 0.14, 0.0)
+		"burst":                                  # each pulse of a zone: a soft ripple on the ground (no upright bars)
+			_fx_mesh(_arc(float(e[3]) - 0.18, float(e[3]), PI), Color(0.9, 0.95, 1.0, 0.18 if calm else 0.3), Vector3(e[1], 0.1, e[2]), 0.2, 0.0)
 		"snare":
 			_fx_mesh(_arc(0.4, float(e[3]), PI), Color(0.45, 1.0, 0.75, 0.45), Vector3(e[1], 0.12, e[2]), 0.7, 0.05)
 		"slam":
