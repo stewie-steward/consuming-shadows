@@ -43,3 +43,13 @@ Open the folder with Godot 4.8 (standard edition).
 
 ## Licence
 Code and art of this game: all rights reserved. Made with the Godot Engine (MIT licence, see THIRD-PARTY.txt).
+
+## Development
+
+This repository is a mirror: the game is developed elsewhere and published here as full source, so changes made directly here are not kept.
+
+Godot 4.8, standard edition (GDScript). The browser version on the `gh-pages` branch is the `Web` export preset:
+
+```sh
+godot --headless --export-release Web build/web/index.html
+```
