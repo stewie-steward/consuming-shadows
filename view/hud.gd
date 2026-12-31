@@ -42,15 +42,15 @@ func say(text: String, col := Look.TEXT) -> void:
 		_messages.pop_front()
 
 
-func event(e: Array) -> void:
+func event(e: Array, own := true) -> void:
 	match str(e[0]):
 		"hit":
 			if _numbers.size() < 40:
 				var tick: bool = e.size() > 5          # a lasting zone hitting again and again
 				_numbers.append([e[1], e[2], str(e[3]), 0.0, Color("ffb066") if tick else Look.TEXT, 22 if tick else 30])
 		"hurt":
-			_hurt = 1.0
-			_numbers.append([e[1], e[2], str(e[3]), 0.0, Look.DANGER, 40])
+			_hurt = 1.0 if own else _hurt
+			_numbers.append([e[1], e[2], str(e[3]), 0.0, Look.DANGER, 40 if own else 26])
 		"gold":
 			if int(e[3]) > 0:
 				_numbers.append([e[1], e[2], "+%d" % int(e[3]), 0.0, Look.GOLD, 30])
@@ -65,7 +65,7 @@ func event(e: Array) -> void:
 
 
 func _reveal(sim: Sim) -> void:
-	var at := Vector2i(int(sim.x), int(sim.y))
+	var at := Vector2i(int(sim.h.x), int(sim.h.y))
 	if at == _seen_at:
 		return
 	_seen_at = at
@@ -80,7 +80,7 @@ func _process(dt: float) -> void:
 	visible = app.sim != null and not app.away and app.demo == ""
 	if not visible:
 		return
-	if app.playing():
+	if app.playing() or app.online != null:
 		_age += dt
 		_hurt = maxf(0.0, _hurt - dt * 3.0)
 		for n: Array in _numbers:
@@ -97,14 +97,14 @@ func _process(dt: float) -> void:
 ## one short piece of advice when it is first needed: the first enemy, the first hit, the first low life
 func _tips(sim: Sim, dt: float) -> void:
 	_tip_age += dt
-	var low: bool = sim.hp < sim.max_hp * 0.55 and not _told.has("tea")   # the tea cannot wait
+	var low: bool = sim.h.hp < sim.h.max_hp * 0.55 and not _told.has("tea")   # the tea cannot wait
 	if sim.depth != 1 or app.bot != null or (_tip != "" and _tip_age < 5.0 and not low):
 		return
 	_tip = ""
 	var touch: bool = app.touch.enabled
 	var near := false
 	for m in sim.mobs:
-		if not m.dead and m.awake and Vector2(m.x - sim.x, m.y - sim.y).length() < 9.0:
+		if not m.dead and m.awake and Vector2(m.x - sim.h.x, m.y - sim.h.y).length() < 9.0:
 			near = true
 			break
 	if low:
@@ -113,27 +113,59 @@ func _tips(sim: Sim, dt: float) -> void:
 	elif near and not _told.has("dodge"):
 		_told["dodge"] = true
 		_tip = "Enemies! " + ("DODGE" if touch else "Space") + " rolls you out of the way of a blow."
-	elif sim.hp < sim.max_hp and not _told.has("hit"):
+	elif sim.h.hp < sim.h.max_hp and not _told.has("hit"):
 		_told["hit"] = true
-		var guard := "BLOCK" if sim.cls == Sim.SAMURAI else "VOLLEY"
-		_tip = (guard if touch else "Right click") + (": block, and throw the attacker back if you time it." if sim.cls == Sim.SAMURAI else ": a volley that holds them off.")
+		var guard := "BLOCK" if sim.h.cls == Sim.SAMURAI else "VOLLEY"
+		_tip = (guard if touch else "Right click") + (": block, and throw the attacker back if you time it." if sim.h.cls == Sim.SAMURAI else ": a volley that holds them off.")
 	_tip_age = 0.0
 
 
 ## an arrow at the edge of the picture towards the lantern, as long as it is out of sight
 func _lantern_arrow(sim: Sim) -> void:
-	var to := Vector2(sim.map.end_x - sim.x, sim.map.end_y - sim.y)
+	var to := Vector2(sim.map.end_x - sim.h.x, sim.map.end_y - sim.h.y)
 	if to.length() < 2.0:
 		return
 	var at: Vector3 = Vector3(sim.map.end_x, 1.5, sim.map.end_y)
 	if not world.camera.is_position_behind(at) and Rect2(120, 150, 1680, 700).has_point(world.camera.unproject_position(at)):
 		return
-	var here := Vector3(sim.x, 1.0, sim.y)
+	var here := Vector3(sim.h.x, 1.0, sim.h.y)
 	var dir: Vector2 = (world.camera.unproject_position(here + Vector3(to.x, 0, to.y).normalized() * 2.0) - world.camera.unproject_position(here)).normalized()
 	var p := Vector2(960, 520) + Vector2(dir.x * 620.0, dir.y * 320.0)
 	var side := dir.orthogonal()
 	draw_colored_polygon(PackedVector2Array([p + dir * 34.0, p - dir * 14.0 + side * 26.0, p - dir * 14.0 - side * 26.0]), Look.GOLD)
 	Look.text(self, p + Vector2(0, 62), "LANTERN", 24, Look.GOLD, 1)
+
+
+## the others: name and life over their heads, an arrow at the edge for who is out of sight
+func _friends(sim: Sim) -> void:
+	var on = app.online
+	for a in sim.heroes:
+		if not a.here:
+			continue
+		var col: Color = on.COLORS[a.slot % on.COLORS.size()]
+		var own: bool = a.slot == sim.h.slot
+		var head := Vector3(a.x, 0.9 if a.dead else 2.7, a.y)
+		var p: Vector2 = world.camera.unproject_position(head)
+		var inside: bool = not world.camera.is_position_behind(head) and Rect2(40, 130, 1840, 850).has_point(p)
+		if own and not a.dead:
+			continue
+		if inside:
+			if a.dead:
+				Look.text(self, p + Vector2(0, -8), "DOWN" if own else "%s: HELP" % on.names[a.slot], 28, Look.DANGER, 1)
+				_bar(Rect2(p.x - 70, p.y, 140, 20), a.help / 3.0, Look.OK)
+			else:
+				Look.text(self, p + Vector2(0, -8), on.names[a.slot], 26, col, 1)
+				_bar(Rect2(p.x - 60, p.y, 120, 18), a.hp / a.max_hp, Color("d8404a"))
+			continue
+		var here := Vector3(sim.h.x, 1.0, sim.h.y)
+		var to := Vector3(a.x - sim.h.x, 0, a.y - sim.h.y)
+		if to.length() < 0.5:
+			continue
+		var dir: Vector2 = (world.camera.unproject_position(here + to.normalized() * 2.0) - world.camera.unproject_position(here)).normalized()
+		var q := Vector2(960, 540) + Vector2(dir.x * 700.0, dir.y * 360.0)
+		var side := dir.orthogonal()
+		draw_colored_polygon(PackedVector2Array([q + dir * 30.0, q - dir * 12.0 + side * 22.0, q - dir * 12.0 - side * 22.0]), Look.DANGER if a.dead else col)
+		Look.text(self, q + Vector2(0, 54), "%s%s" % [on.names[a.slot], " IS DOWN" if a.dead else ""], 24, Look.DANGER if a.dead else col, 1)
 
 
 func _bar(r: Rect2, part: float, col: Color) -> void:
@@ -154,22 +186,24 @@ func _draw() -> void:
 		var p: Vector2 = world.camera.unproject_position(Vector3(n[0], 1.6 + float(n[3]) * 1.4, n[1]))
 		Look.text(self, p, n[2], n[5], Color(n[4], 1.0 - float(n[3]) / 0.7 * 0.7), 1)
 
-	_bar(Rect2(30, 26, 460, 40), sim.hp / sim.max_hp, Color("d8404a"))
-	Look.text(self, Vector2(260, 56), "%d / %d" % [ceili(sim.hp), int(sim.max_hp)], 28, Look.TEXT, 1)
+	if app.online != null:
+		_friends(sim)
+	_bar(Rect2(30, 26, 460, 40), sim.h.hp / sim.h.max_hp, Color("d8404a"))
+	Look.text(self, Vector2(260, 56), "%d / %d" % [ceili(sim.h.hp), int(sim.h.max_hp)], 28, Look.TEXT, 1)
 	draw_rect(Rect2(36, 70, 448, 7), Color(Look.BG2, 0.8))
-	draw_rect(Rect2(36, 70, 448.0 * clampf(float(sim.xp) / sim.xp_needed(), 0.0, 1.0), 7), Look.GOLD)
-	Look.text(self, Vector2(505, 56), "LV %d" % sim.level, 30, Look.GOLD)
+	draw_rect(Rect2(36, 70, 448.0 * clampf(float(sim.h.xp) / sim.xp_needed(), 0.0, 1.0), 7), Look.GOLD)
+	Look.text(self, Vector2(505, 56), "LV %d" % sim.h.level, 30, Look.GOLD)
 	if sim.points() > 0 and not touch:
 		Look.text(self, Vector2(505, 92), "T: %d to spend" % sim.points(), 24, Look.OK)
 	draw_texture_rect(Look.icon("i_gold"), Rect2(28, 78, 40, 40), false)
-	Look.text(self, Vector2(74, 108), "%d" % sim.gold, 32, Look.GOLD)
+	Look.text(self, Vector2(74, 108), "%d" % sim.h.gold, 32, Look.GOLD)
 	Look.round_icon(self, Vector2(250, 97), 20.0, "a_tea")
-	Look.text(self, Vector2(278, 108), "%d" % sim.teas, 32, Look.OK)
+	Look.text(self, Vector2(278, 108), "%d" % sim.h.teas, 32, Look.OK)
 	if not touch:
 		Look.panel(self, Rect2(308, 82, 34, 32), Color(Look.BG1, 0.85), Color(Look.OK, 0.8), 2.0, 6.0)
 		Look.text(self, Vector2(325, 107), "Q", 24, Look.TEXT, 1)
-	if not sim.bag.is_empty():
-		Look.text(self, Vector2(370, 108), "BAG %d" % sim.bag.size(), 32, Look.ACCENT)
+	if not sim.h.bag.is_empty():
+		Look.text(self, Vector2(370, 108), "BAG %d" % sim.h.bag.size(), 32, Look.ACCENT)
 
 	var goal := "Cut down the guards at the lantern: %d left" % sim.guards
 	if sim.guards <= 0:
@@ -191,7 +225,15 @@ func _draw() -> void:
 	draw_arc(goal_at, 11.0, 0.0, TAU, 20, Look.GOLD, 2.0)
 	Look.text(self, Vector2(mr.position.x, mr.end.y + 24), "Gold ring: the lantern", 20, Look.MUTED)
 	_lantern_arrow(sim)
-	draw_circle(mr.position + Vector2(sim.x, sim.y) * s, 5.0, Look.DANGER)
+	if app.online != null:
+		for a in sim.heroes:
+			if a.here and a.slot != sim.h.slot:
+				draw_circle(mr.position + Vector2(a.x, a.y) * s, 5.0, app.online.COLORS[a.slot % 4])
+		var note: Array = app.online.note()
+		if not note.is_empty():
+			Look.text(self, Vector2(960, 420), note[0], 64, Look.DANGER, 1)
+			Look.text(self, Vector2(960, 470), note[1], 32, Look.TEXT, 1)
+	draw_circle(mr.position + Vector2(sim.h.x, sim.h.y) * s, 5.0, Look.DANGER)
 	if sim.has_trader:
 		draw_circle(mr.position + Vector2(sim.trader_x, sim.trader_y) * s, 4.0, Look.OK)
 	if sim.at_trader() and not touch:
@@ -202,9 +244,9 @@ func _draw() -> void:
 			Look.text(self, Vector2(960, 190), "THE ECLIPSE", 26, Look.VOID, 1)
 
 	if not touch:
-		var names := ["Block", "Dash", "Whirl"] if sim.cls == Sim.SAMURAI else ["Volley", "Rain", "Snare"]
-		var slots := [["Right click", names[0], sim.cd_alt], ["1", names[1], sim.cd_skill1], ["2", names[2], sim.cd_skill2], ["Space", "Dodge", sim.cd_dodge]]
-		var icons: Array = ["a_block", "a_dash", "a_whirl", "a_dodge"] if sim.cls == Sim.SAMURAI else ["a_volley", "a_rain", "a_snare", "a_dodge"]
+		var names := ["Block", "Dash", "Whirl"] if sim.h.cls == Sim.SAMURAI else ["Volley", "Rain", "Snare"]
+		var slots := [["Right click", names[0], sim.h.cd_alt], ["1", names[1], sim.h.cd_skill1], ["2", names[2], sim.h.cd_skill2], ["Space", "Dodge", sim.h.cd_dodge]]
+		var icons: Array = ["a_block", "a_dash", "a_whirl", "a_dodge"] if sim.h.cls == Sim.SAMURAI else ["a_volley", "a_rain", "a_snare", "a_dodge"]
 		for i in slots.size():
 			var r := Rect2(530 + i * 220, 988, 200, 72)
 			var ready_: bool = float(slots[i][2]) <= 0.0

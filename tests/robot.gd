@@ -93,20 +93,20 @@ func _input_test() -> void:
 	for cls in 2:
 		app.new_run(cls)
 		await _wait(0.5)
-		var x0: float = app.sim.x
+		var x0: float = app.sim.h.x
 		_key(KEY_D, true)
 		await _wait(0.6)
 		_key(KEY_D, false)
-		_check(app.sim.x > x0 + 1.0, "hero %d walks with D" % cls)
-		x0 = app.sim.x
+		_check(app.sim.h.x > x0 + 1.0, "hero %d walks with D" % cls)
+		x0 = app.sim.h.x
 		_key(KEY_SPACE, true)
 		await _wait(0.3)
 		_key(KEY_SPACE, false)
-		_check(app.sim.cd_dodge > 0.0, "hero %d dodges with Space" % cls)
+		_check(app.sim.h.cd_dodge > 0.0, "hero %d dodges with Space" % cls)
 		_key(KEY_1, true)
 		await _wait(0.1)
 		_key(KEY_1, false)
-		_check(app.sim.cd_skill1 > 0.0, "hero %d uses skill 1" % cls)
+		_check(app.sim.h.cd_skill1 > 0.0, "hero %d uses skill 1" % cls)
 		_key(KEY_I, true)
 		await _wait(0.2)
 		_key(KEY_I, false)
@@ -120,16 +120,16 @@ func _input_test() -> void:
 		# mouse: click on the ground to walk there, click on an enemy to attack it
 		app.new_run(cls)
 		await _wait(0.5)
-		var start := Vector2(app.sim.x, app.sim.y)
+		var start := Vector2(app.sim.h.x, app.sim.h.y)
 		var goal: Vector2 = start + Vector2(2.5, 1.0)
 		_mouse(app.world.camera.unproject_position(Vector3(goal.x, 0.7, goal.y)), true)
 		await _wait(0.1)
 		_mouse(app.world.camera.unproject_position(Vector3(goal.x, 0.7, goal.y)), false)
 		await _wait(1.2)
-		_check(Vector2(app.sim.x, app.sim.y).distance_to(goal) < 0.8, "hero %d walks to a mouse click" % cls)
+		_check(Vector2(app.sim.h.x, app.sim.h.y).distance_to(goal) < 0.8, "hero %d walks to a mouse click" % cls)
 		var foe: Sim.Mob = app.sim.mobs[0]
-		foe.x = app.sim.x + 3.0
-		foe.y = app.sim.y
+		foe.x = app.sim.h.x + 3.0
+		foe.y = app.sim.h.y
 		foe.stun = 30.0
 		var life := foe.hp
 		await _wait(0.2)
@@ -145,28 +145,28 @@ func _input_test() -> void:
 		_finger(0, Vector2(300, 800), true)
 		await _wait(0.1)
 		_check(app.touch.enabled, "a touch turns the on-screen controls on")
-		x0 = app.sim.x
+		x0 = app.sim.h.x
 		_drag(0, Vector2(150, 800))
 		await _wait(0.6)
-		_check(app.sim.x < x0 - 0.8, "hero %d walks with the left thumb" % cls)
-		app.sim.cd_skill2 = 0.0
+		_check(app.sim.h.x < x0 - 0.8, "hero %d walks with the left thumb" % cls)
+		app.sim.h.cd_skill2 = 0.0
 		_finger(1, Vector2(1825, 650), true)
 		await _wait(0.15)
-		_check(app.sim.cd_skill2 > 0.0, "skill 2 by touch while walking")
+		_check(app.sim.h.cd_skill2 > 0.0, "skill 2 by touch while walking")
 		_finger(1, Vector2(1825, 650), false)
 		_finger(2, Vector2(1735, 885), true)
 		await _wait(1.3)
-		_check(app.sim.combo_time > 0.0 or app.sim.drawn or app.sim.arrows_loosed > 0, "hero %d attacks by touch" % cls)
+		_check(app.sim.h.combo_time > 0.0 or app.sim.h.drawn or app.sim.h.arrows_loosed > 0, "hero %d attacks by touch" % cls)
 		await _shot("touch%d" % cls)
 		_finger(2, Vector2(1735, 885), false)
 		_finger(0, Vector2(150, 800), false)
-		var x1: float = app.sim.x
-		var y1: float = app.sim.y
+		var x1: float = app.sim.h.x
+		var y1: float = app.sim.h.y
 		_finger(-1837465, Vector2(300, 800), true)
 		await _wait(0.1)
 		_drag(-1837465, Vector2(450, 800))
 		await _wait(0.5)
-		_check(Vector2(app.sim.x, app.sim.y).distance_to(Vector2(x1, y1)) > 0.5, "hero %d walks with a negative finger id" % cls)
+		_check(Vector2(app.sim.h.x, app.sim.h.y).distance_to(Vector2(x1, y1)) > 0.5, "hero %d walks with a negative finger id" % cls)
 		_finger(-1837465, Vector2(450, 800), false)
 		_finger(3, Vector2(1852, 140), true)
 		await _wait(0.2)
@@ -282,8 +282,8 @@ func _zones() -> void:
 				continue
 			kinds[m.kind] = true
 			var a := n * TAU / 8.0 + 0.4
-			var x := sim.x + cos(a) * (3.4 + (n % 2))
-			var y := sim.y + sin(a) * (2.8 + (n % 2))
+			var x := sim.h.x + cos(a) * (3.4 + (n % 2))
+			var y := sim.h.y + sin(a) * (2.8 + (n % 2))
 			if not sim.map.fits(x, y, 0.3):
 				continue
 			m.x = x
@@ -293,27 +293,27 @@ func _zones() -> void:
 		if z == 5:                      # show the lord of the Void too
 			for m in sim.mobs:
 				if m.kind == Sim.ECLIPSE:
-					m.x = sim.x + 1.0
-					m.y = sim.y - 4.0
+					m.x = sim.h.x + 1.0
+					m.y = sim.h.y - 4.0
 					m.stun = 60.0
 					m.awake = true
 		if z == 6:
 			for m in sim.mobs:          # an empty yard, to see the ground and what lies on it
 				m.stun = 60.0
-				if absf(m.x - sim.x) < 8.0 and absf(m.y - sim.y) < 6.0:
+				if absf(m.x - sim.h.x) < 8.0 and absf(m.y - sim.h.y) < 6.0:
 					m.x = -50.0
 			for i in 4:
 				var it := Loot.roll(sim.rng, 950 + i, 0, 3, 0.0)
 				it.rank = i
-				sim.drops.append([sim.x - 3.0 + i * 2.0, sim.y - 1.5, 0, it])
-			sim.drops.append([sim.x + 3.0, sim.y + 0.5, 12, null])
-			sim.drops.append([sim.x - 3.0, sim.y + 0.8, 12, null])
+				sim.drops.append([sim.h.x - 3.0 + i * 2.0, sim.h.y - 1.5, 0, it])
+			sim.drops.append([sim.h.x + 3.0, sim.h.y + 0.5, 12, null])
+			sim.drops.append([sim.h.x - 3.0, sim.h.y + 0.8, 12, null])
 		if z == 0:
 			for i in mini(6, sim.mobs.size()):
 				var m: Sim.Mob = sim.mobs[i]
 				m.kind = [1, 3, 5, 9, 10, 11][i]
-				m.x = sim.x + cos(i * TAU / 6.0 + 0.5) * 3.8
-				m.y = sim.y + sin(i * TAU / 6.0 + 0.5) * 3.0
+				m.x = sim.h.x + cos(i * TAU / 6.0 + 0.5) * 3.8
+				m.y = sim.h.y + sin(i * TAU / 6.0 + 0.5) * 3.0
 				m.stun = 60.0
 		await _wait(0.7)
 		await _shot("zone%d" % z)
@@ -327,7 +327,7 @@ func _zones() -> void:
 	app.show_skills()
 	await _wait(0.3)
 	await _shot("skills")
-	app.sim.bag.append(Loot.roll(app.sim.rng, 990, 0, 6, 1.0))
+	app.sim.h.bag.append(Loot.roll(app.sim.rng, 990, 0, 6, 1.0))
 	app.show_bag()
 	await _wait(0.3)
 	await _shot("bagfull")
@@ -345,28 +345,28 @@ func _ember() -> void:
 	app.fixed_seed = 12
 	app.new_run(0)
 	var sim: Sim = app.sim
-	sim.gear["weapon"] = {"name": "Ember Tongue", "cls": 0, "slot": "weapon", "icon": "i_nodachi", "power": "ember", "rank": 0}
+	sim.h.gear["weapon"] = {"name": "Ember Tongue", "cls": 0, "slot": "weapon", "icon": "i_nodachi", "power": "ember", "rank": 0}
 	var foes: Array = []
 	for i in 4:
 		var m: Sim.Mob = sim.mobs[i]
-		m.x = sim.x + 1.3 + (i % 2) * 0.6
-		m.y = sim.y + (i - 1.5) * 0.45
+		m.x = sim.h.x + 1.3 + (i % 2) * 0.6
+		m.y = sim.h.y + (i - 1.5) * 0.45
 		m.stun = 60.0
 		m.max_hp = 100000.0
 		m.hp = 80000.0
 		foes.append(m)
 	await _wait(0.3)
 	var at: Vector2 = app.world.camera.unproject_position(Vector3(foes[1].x, 0.7, foes[1].y))
-	sim.combo = 1                               # the next cut is the third
-	sim.combo_time = 5.0
+	sim.h.combo = 1                               # the next cut is the third
+	sim.h.combo_time = 5.0
 	_mouse(at, true)
 	var fire := false
 	var warm := 0
 	var shot_n := 0
 	for f in 360:
 		await get_tree().process_frame
-		if not fire and sim.combo_time < 4.0:
-			sim.combo_time = 5.0
+		if not fire and sim.h.combo_time < 4.0:
+			sim.h.combo_time = 5.0
 		if not sim.zones.is_empty():
 			fire = true
 		for m: Sim.Mob in foes:
@@ -392,8 +392,8 @@ func _crowd() -> void:
 				break
 			var a := n * TAU / 11.0 + 0.3
 			var d := 3.2 + (n % 3) * 0.9
-			var x := sim.x + cos(a) * d
-			var y := sim.y + sin(a) * d * 0.8
+			var x := sim.h.x + cos(a) * d
+			var y := sim.h.y + sin(a) * d * 0.8
 			if not sim.map.fits(x, y, 0.3):
 				continue
 			m.x = x
@@ -430,7 +430,7 @@ func _demo() -> void:
 				app.turbo = 3
 		await _wait(1.0)
 		app.turbo = 1
-		print("demo hero %d: page %s, kills %d, gold %d, step %.2f ms" % [cls, app.page, app.sim.kills, app.sim.gold, app.hud.step_ms])
+		print("demo hero %d: page %s, kills %d, gold %d, step %.2f ms" % [cls, app.page, app.sim.h.kills, app.sim.h.gold, app.hud.step_ms])
 		await _shot("end%d" % cls)
 		app.bot = null
 		app.show_main()

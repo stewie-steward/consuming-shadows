@@ -61,6 +61,22 @@ var _colour_drawn := -1.0
 var _swing := 0.0
 var _swing_side := 1.0
 var _time := 0.0
+var colors: Array[Color] = []             ## a match: one colour for every hero, empty when playing alone
+var _friends: Array[Friend] = []
+var _own_ring: MeshInstance3D
+
+
+## another player's hero in the picture
+class Friend:
+	var slot := 0
+	var node: Node3D
+	var weapon: Node3D
+	var figure: Sprite3D
+	var attack := 0.0
+	var swing := 0.0
+	var side := 1.0
+	var away := false
+	var left := false
 
 
 func _ready() -> void:
@@ -305,7 +321,7 @@ func _build_hero() -> void:
 		_hero.remove_child(c)
 		c.queue_free()
 	_weapon = Node3D.new()
-	var sam := sim.cls == Sim.SAMURAI
+	var sam := sim.h.cls == Sim.SAMURAI
 	var cloth := _mat(Color("b3262f") if sam else Color("2f55b8"))
 	var dark := _mat(Color("1d1a24"))
 	var skin := _mat(Color("e8bd98"))
@@ -350,11 +366,95 @@ func start(s: Sim) -> void:
 		f[0].queue_free()
 	_fx.clear()
 	_build_hero()
+	_build_friends()
 	_build_level()
 	_lantern.position = Vector3(s.map.end_x, 0, s.map.end_y - 0.9)
 	_trader.visible = s.has_trader
 	_trader.position = Vector3(s.trader_x, 0, s.trader_y)
 	update(0.0)
+
+
+## the same figure once for every other hero, each on a ring of his colour
+func _build_friends() -> void:
+	for f in _friends:
+		f.node.queue_free()
+	_friends.clear()
+	if _own_ring != null:
+		_own_ring.queue_free()
+		_own_ring = null
+	if colors.is_empty():
+		return
+	_own_ring = _ring(self, sim.h.slot)
+	var own := sim.h
+	var node := _hero
+	var weapon := _weapon
+	for a in sim.heroes:
+		if a.slot == own.slot:
+			continue
+		var f := Friend.new()
+		f.slot = a.slot
+		f.node = Node3D.new()
+		add_child(f.node)
+		sim.h = a
+		_hero = f.node
+		_build_figure(f)
+		f.weapon = _weapon
+		_ring(f.node, a.slot)
+		_friends.append(f)
+	sim.h = own
+	_hero = node
+	_weapon = weapon
+
+
+func _build_figure(_f: Friend) -> void:
+	_build_hero()
+
+
+func _ring(parent: Node3D, slot: int) -> MeshInstance3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.albedo_color = colors[slot % colors.size()]
+	return _part(parent, _arc(0.62, 0.74, PI), m, Vector3(0, 0.05, 0))
+
+
+func _show_friends(dt: float) -> void:
+	if _own_ring != null:
+		_own_ring.position = Vector3(sim.h.x, 0.05, sim.h.y)
+	for f in _friends:
+		var a := sim.heroes[f.slot]
+		f.node.visible = a.here
+		f.attack = maxf(0.0, f.attack - dt)
+		f.swing = maxf(0.0, f.swing - dt * 5.0)
+		if a.here:
+			f.node.position = Vector3(a.x, 0.0, a.y)
+			_show_friend(f, a)
+
+
+func _show_friend(f: Friend, a: Sim.Hero) -> void:
+	f.node.rotation = Vector3(PI * 0.5 if a.dead else 0.0, atan2(-a.fx, -a.fy), 0.0)
+	f.node.position.y = 0.25 if a.dead else (absf(sin(_time * 11.0)) * 0.07 if a.moving else 0.0)
+	if a.cls == Sim.SAMURAI:
+		f.weapon.rotation.y = _time * 22.0 if a.whirl > 0.0 else (1.5 if a.parry > 0.0 else (0.9 - f.swing * 2.6 if f.swing > 0.0 else 0.25) * f.side)
+	else:
+		f.weapon.position.z = -0.55 + a.charge * 0.12
+
+
+## an event of a match: only the own hero moves with it, a friend has his own figure
+func event_of(e: Array, slot: int, own: bool) -> void:
+	if own:
+		event(e)
+		return
+	var kept := [_swing, _swing_side]
+	event(e)
+	_swing = kept[0]
+	_swing_side = kept[1]
+	if str(e[0]) in ["slash", "slash3", "shot", "shot_full", "dash"]:
+		for f in _friends:
+			if f.slot == slot:
+				f.attack = 0.22
+				f.swing = 1.0
+				f.side = -f.side
 
 
 func _noise(x: int, y: int) -> float:
@@ -427,26 +527,29 @@ func update(dt: float) -> void:
 	if sim == null:
 		return
 	_time += dt
-	var p := Vector3(sim.x, 0, sim.y)
+	var p := Vector3(sim.h.x, 0, sim.h.y)
 	_hero.position = p
-	_hero.rotation.y = atan2(-sim.fx, -sim.fy)
-	_hero.visible = not sim.dead
-	_hero.position.y = absf(sin(_time * 11.0)) * 0.07 if sim.moving else 0.0
+	_hero.rotation.y = atan2(-sim.h.fx, -sim.h.fy)
+	_hero.visible = not sim.h.dead or not colors.is_empty()
+	_hero.rotation.x = PI * 0.5 if sim.h.dead else 0.0
+	_hero.position.y = absf(sin(_time * 11.0)) * 0.07 if sim.h.moving else 0.0
 	_lamp.position = p + Vector3(0, 2.4, 0.6)
 	camera.position = p + eye
 	camera.look_at(p + Vector3(0, 0.4, -0.6))
 	_swing = maxf(0.0, _swing - dt * 5.0)
-	if sim.cls == Sim.SAMURAI:
+	if sim.h.cls == Sim.SAMURAI:
 		var a := 0.9 - _swing * 2.6 if _swing > 0.0 else 0.25
-		if sim.whirl > 0.0:
+		if sim.h.whirl > 0.0:
 			_weapon.rotation.y = _time * 22.0
-		elif sim.parry > 0.0:
+		elif sim.h.parry > 0.0:
 			_weapon.rotation.y = 1.5
 		else:
 			_weapon.rotation.y = a * _swing_side
 	else:
-		_weapon.position.z = -0.55 + sim.charge * 0.12
+		_weapon.position.z = -0.55 + sim.h.charge * 0.12
 	_bar_n = 0
+	if not colors.is_empty():
+		_show_friends(dt)
 	_draw_mobs()
 	_bars.multimesh.visible_instance_count = _bar_n
 	_draw_things()
@@ -513,7 +616,7 @@ func _draw_mobs() -> void:
 	for m in sim.mobs:
 		var k := m.kind
 		var i: int = counts[k]
-		if i >= MAX_MOBS or n >= MAX_MOBS or absf(m.x - sim.x) > 22.0 or absf(m.y - sim.y) > 18.0:
+		if i >= MAX_MOBS or n >= MAX_MOBS or absf(m.x - sim.h.x) > 22.0 or absf(m.y - sim.h.y) > 18.0:
 			continue
 		counts[k] = i + 1
 		var r: float = BODY_SCALE[k]
@@ -527,7 +630,7 @@ func _draw_mobs() -> void:
 			swell = 0.82
 		var sx := r * swell * (1.0 - breathe * 0.6)
 		var sy := tall * 0.5 * swell * (1.0 + breathe)
-		var turn := atan2(sim.x - m.x, sim.y - m.y)
+		var turn := atan2(sim.h.x - m.x, sim.h.y - m.y)
 		var basis := Basis(Vector3.UP, turn) * Basis().scaled(Vector3(sx, sy, sx * (1.25 if k == Sim.CREEPER else 1.0)))
 		_bodies[k].multimesh.set_instance_transform(i, Transform3D(basis, Vector3(m.x, sy * 0.92, m.y)))
 		var front := Vector3(sin(turn), 0, cos(turn)) * sx * 0.95
@@ -651,6 +754,8 @@ func event(e: Array) -> void:
 			_fx_mesh(_arc(0.2, float(e[3]), PI), Color(0.75, 0.5, 1.0, 0.75), Vector3(e[1], 0.5, e[2]), 0.3, 0.4)
 		"thorns":
 			_fx_mesh(_arc(float(e[3]) - 0.25, float(e[3]), PI), Color(0.45, 1.0, 0.6, 0.55), Vector3(e[1], 0.12, e[2]), 0.3, 0.1)
+		"up":
+			_fx_mesh(_arc(0.5, 0.9, PI), Color(0.6, 1.0, 0.7, 0.8), Vector3(e[1], 0.2, e[2]), 0.7, 1.4)
 		"level":
 			_fx_mesh(_arc(0.7, 1.1, PI), Color(1.0, 0.85, 0.4, 0.8), Vector3(e[1], 0.2, e[2]), 0.9, 2.0)
 		"die":
@@ -681,6 +786,6 @@ func ground_at(screen: Vector2) -> Vector2:
 	var from := camera.project_ray_origin(screen)
 	var dir := camera.project_ray_normal(screen)
 	if dir.y > -0.01:
-		return Vector2(sim.x, sim.y)
+		return Vector2(sim.h.x, sim.h.y)
 	var t := (0.7 - from.y) / dir.y
 	return Vector2(from.x + dir.x * t, from.z + dir.z * t)

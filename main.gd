@@ -1,8 +1,11 @@
 extends Node
-## Start. Without options the game opens. For tests: --selftest=N, --play=input|demo, --shots=folder, --touch, --demo (asset sheet), --demo=scene, --theme=samurai|retro
+## The play hub opens a match with ?mp=<id> (program: --mp=<id>); --mp-robot=<seconds> lets it play itself.
+## Start. Without options the game opens. For tests: --selftest=N, --coop=N, --play=input|demo, --shots=folder, --touch, --demo (asset sheet), --demo=scene, --theme=samurai|retro
 const App := preload("res://view/app.gd")
+const Net := preload("res://net/net.gd")
 const Robot := preload("res://tests/robot.gd")
 const Selftest := preload("res://tests/selftest.gd")
+const Coop := preload("res://tests/coop.gd")
 
 
 func _ready() -> void:
@@ -17,10 +20,18 @@ func _ready() -> void:
 		if not OS.has_feature("web"):
 			get_tree().quit(0 if ok else 1)
 		return
+	if o.has("--coop"):
+		get_tree().quit(0 if Coop.run(maxi(1, int(o["--coop"]))) else 1)
+		return
 	var app := App.new()
 	app.demo = str(o.get("--demo", ""))
 	app.demo_theme = str(o.get("--theme", ""))
 	app.keep = not o.has("--play") and app.demo == ""
+	app.match_id = Net.match_id()
+	app.robot = float(o.get("--mp-robot", "0"))
+	if app.robot > 0.0:
+		app.keep = false
+		Engine.max_fps = 60
 	app.touch.enabled = o.has("--touch")
 	app.touch.forced = app.touch.enabled
 	add_child(app)

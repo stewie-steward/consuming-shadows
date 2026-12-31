@@ -100,7 +100,7 @@ func order() -> Sim.Order:
 
 	# the mouse
 	var point: Vector2 = world.ground_at(_mouse_at)
-	var to_point := point - Vector2(sim.x, sim.y)
+	var to_point := point - Vector2(sim.h.x, sim.h.y)
 	var left := _mouse_left or _tap.has("click")
 	var shift := _key(KEY_SHIFT)
 	if move != Vector2.ZERO:
@@ -136,11 +136,11 @@ func order() -> Sim.Order:
 			_has_goto = false
 		else:
 			var at := Vector2(found.x, found.y)
-			var far := at.distance_to(Vector2(sim.x, sim.y))
-			var reach := 1.8 if sim.cls == Sim.SAMURAI else 10.0
-			if far <= reach and sim.map.sees(sim.x, sim.y, found.x, found.y):
+			var far := at.distance_to(Vector2(sim.h.x, sim.h.y))
+			var reach := 1.8 if sim.h.cls == Sim.SAMURAI else 10.0
+			if far <= reach and sim.map.sees(sim.h.x, sim.h.y, found.x, found.y):
 				o.attack = true
-				aim = at - Vector2(sim.x, sim.y)
+				aim = at - Vector2(sim.h.x, sim.h.y)
 				_has_goto = false
 			else:
 				_goto = at
@@ -149,7 +149,7 @@ func order() -> Sim.Order:
 		o.has_goto = true
 		o.gx = _goto.x
 		o.gy = _goto.y
-		if Vector2(sim.x, sim.y).distance_to(_goto) < 0.3:
+		if Vector2(sim.h.x, sim.h.y).distance_to(_goto) < 0.3:
 			_has_goto = false
 	o.ax = aim.x
 	o.ay = aim.y

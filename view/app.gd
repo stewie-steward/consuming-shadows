@@ -15,6 +15,7 @@ const Sounds := preload("res://view/sounds.gd")
 const Menu := preload("res://menu/menu.gd")
 const Row := preload("res://menu/row.gd")
 const Sheet := preload("res://assetsheet/sheet.gd")
+const Online := preload("res://view/online.gd")
 const Assets := preload("res://view/assets.gd")
 const Code := preload("res://view/code.gd")
 const CLASSES := ["SAMURAI", "ARCHER"]
@@ -52,6 +53,9 @@ var _sheet_node: Sheet
 var _art_sam: Texture2D
 var _art_yum: Texture2D
 var keep := true                         ## tests do not touch the files
+var match_id := ""                       ## a match of the play hub
+var robot := 0.0                         ## tests: seconds this program plays a match by itself
+var online: Online
 var bot                                  ## a test player instead of the controls
 var turbo := 1
 var fixed_seed := 0
@@ -106,6 +110,13 @@ func _ready() -> void:
 		_demo_scene()
 	elif demo != "":
 		show_sheet(Callable())
+	elif match_id != "":
+		online = Online.new()
+		online.app = self
+		online.robot = robot
+		away = false
+		add_child(online)
+		online.join(match_id)
 	else:
 		show_main()
 
@@ -117,6 +128,7 @@ func _entries() -> Dictionary:
 		"title": Array(Look.TITLE.to_upper().split(" ")),
 		"version": Look.VERSION,
 		"art": _art,
+		"multiplayer": true,
 		"in_match": func() -> bool: return sim != null,
 		"can_continue": func() -> bool: return held or not saved_run().is_empty(),
 		"continue": _continue,
@@ -164,7 +176,7 @@ func show_main(focus := 0) -> void:
 
 ## leaving a run keeps it: CONTINUE leads back
 func _to_main() -> void:
-	if sim != null and not sim.dead and not sim.lit:
+	if sim != null and not sim.h.dead and not sim.lit:
 		held = true
 		away = true
 		_close()
@@ -215,6 +227,8 @@ func _restart() -> void:
 
 
 func _game_rows(_menu: Menu) -> void:
+	if online != null:
+		return
 	var n := menu.items.size()
 	menu.slider("GAME SPEED", 0.6, 1.4, 0.05, tune.speed, func() -> void:
 		tune.speed = menu.items[n].value
@@ -223,6 +237,8 @@ func _game_rows(_menu: Menu) -> void:
 
 
 func _general_rows(_menu: Menu) -> void:
+	if online != null:
+		return
 	var back := func() -> void: menu.show_settings(show_pause_page if sim != null and not held else show_main)
 	menu.add(Row.BUTTON, "TUNING SLIDERS", func() -> void: show_tuning(back))
 	menu.add(Row.BUTTON, "ASSET SHEET", func() -> void: show_sheet(back), "Every picture of the game on one page")
@@ -321,6 +337,8 @@ func _make_world() -> void:
 
 
 func playing() -> bool:
+	if online != null and not online.live():
+		return false
 	return sim != null and page == "" and not away and demo == ""
 
 
@@ -369,6 +387,9 @@ func _apply_tune() -> void:
 
 
 func _process(dt: float) -> void:
+	if online != null:
+		online.step(dt)
+		return
 	if playing():
 		_acc = minf(_acc + dt * (1.0 if replay != null else float(tune.speed)), 0.1)
 		while _acc >= Sim.DT and playing():
@@ -405,7 +426,7 @@ func _one_step() -> void:
 	Code.step(sim, p)
 	hud.step_ms = lerpf(hud.step_ms, (Time.get_ticks_usec() - t) / 1000.0, 0.05)
 	_show_events()
-	if (sim.lit or sim.dead) and _end_in <= 0.0:
+	if (sim.lit or sim.h.dead) and _end_in <= 0.0:
 		_end_in = 2.2
 		_finished()
 
@@ -422,7 +443,7 @@ func _replay_one() -> void:
 		_show_events()
 		if not Code.paused(p):           # a change made in a menu takes no time
 			break
-	if (sim.lit or sim.dead or _replay_step >= replay.steps.size()) and _end_in <= 0.0:
+	if (sim.lit or sim.h.dead or _replay_step >= replay.steps.size()) and _end_in <= 0.0:
 		_end_in = 2.2
 
 
@@ -438,8 +459,8 @@ func _finished() -> void:
 	var factor := float(tune.speed) * float(tune.hurt) * float(tune.foe) / float(tune.hit)
 	var plain := is_equal_approx(factor, 1.0)
 	menu.board.list = menu.board.list.filter(func(e: Dictionary) -> bool: return int(e.get("run", -1)) != _run_id)
-	menu.board.add({"name": Menu.Board.player_name(), "score": roundi((sim.depth * 1000 + sim.kills * 2) * factor), "t": roundi(sim.tick * Sim.DT),
-		"diff": "normal" if plain else "tuned", "won": true, "run": _run_id, "hero": CLASSES[sim.cls], "province": sim.depth, "code": _replay_code, "v": Look.VERSION})
+	menu.board.add({"name": Menu.Board.player_name(), "score": roundi((sim.depth * 1000 + sim.h.kills * 2) * factor), "t": roundi(sim.tick * Sim.DT),
+		"diff": "normal" if plain else "tuned", "won": true, "run": _run_id, "hero": CLASSES[sim.h.cls], "province": sim.depth, "code": _replay_code, "v": Look.VERSION})
 
 
 func _show_events() -> void:
@@ -456,6 +477,9 @@ func _show_events() -> void:
 
 ## a change of gear or skill happens at once, also while a page is open
 func _act(k: String, value: Variant, again: Callable) -> void:
+	if online != null:                       # counts when it comes back, then the page is drawn again
+		online.wish(k, value)
+		return
 	var o := Sim.Order.new()
 	o.set(k, value)
 	var p := Code.pack(o, true)
@@ -474,7 +498,10 @@ func _bag_action(k: String, value: Variant) -> void:
 ## back to where the page was opened from
 func _resume() -> void:
 	if sim.lit:
-		show_cleared()
+		if online != null:
+			show_rest()
+		else:
+			show_cleared()
 	else:
 		_close()
 
@@ -488,8 +515,8 @@ func show_skills() -> void:
 	if sim == null:
 		return
 	var p := sim.points()
-	var box := _open("skills", "SKILLS  -  level %d, %d point%s" % [sim.level, p, "" if p == 1 else "s"], 1800.0, 0.94)
-	get_tree().paused = true
+	var box := _open("skills", "SKILLS  -  level %d, %d point%s" % [sim.h.level, p, "" if p == 1 else "s"], 1800.0, 0.94)
+	get_tree().paused = online == null
 	var cols := HBoxContainer.new()
 	cols.add_theme_constant_override("separation", 18)
 	box.add_child(cols)
@@ -499,15 +526,15 @@ func show_skills() -> void:
 		v.custom_minimum_size.x = 588
 		v.add_theme_constant_override("separation", 10)
 		cols.add_child(v)
-		_label(v, Skills.BRANCHES[sim.cls][i], 34, Look.GOLD)
+		_label(v, Skills.BRANCHES[sim.h.cls][i], 34, Look.GOLD)
 		lists.append(v)
-	var all := Skills.of(sim.cls)
+	var all := Skills.of(sim.h.cls)
 	all.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.row < b.row)
 	for s: Dictionary in all:
 		var have := sim.rank(s.id)
-		var open := Skills.open(sim.cls, sim.ranks, s)
+		var open := Skills.open(sim.h.cls, sim.h.ranks, s)
 		var id: String = s.id
-		var up := Skills.above(sim.cls, s)
+		var up := Skills.above(sim.h.cls, s)
 		var line: String = s.text if open else "first learn: %s" % up.name
 		var b := _button(lists[s.col], "%s   %d/%d\n%s" % [s.name, have, s.max, line], func() -> void: _act("learn", id, show_skills))
 		b.custom_minimum_size.y = 118
@@ -529,8 +556,8 @@ func show_skills() -> void:
 func show_shop() -> void:
 	if sim == null or not sim.has_trader:
 		return
-	var box := _open("shop", "THE TRADER  -  %d GOLD" % sim.gold, 1500.0, 0.92)
-	get_tree().paused = true
+	var box := _open("shop", "THE TRADER  -  %d GOLD" % sim.h.gold, 1500.0, 0.92)
+	get_tree().paused = online == null
 	_label(box, "\"You came back out of the Void? Then you can pay.\"", 26, Look.MUTED)
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size.y = 500
@@ -539,31 +566,31 @@ func show_shop() -> void:
 	var list := VBoxContainer.new()
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(list)
-	for it: Dictionary in sim.shop:
+	for it: Dictionary in sim.h.shop:
 		var line := HBoxContainer.new()
 		list.add_child(line)
 		_item_picture(line, it, 92)
 		var worn := ""
-		if sim.gear.has(it.slot):
-			worn = "     now: %s" % Loot.describe(sim.gear[it.slot])
+		if sim.h.gear.has(it.slot):
+			worn = "     now: %s" % Loot.describe(sim.h.gear[it.slot])
 		var l := _label(line, "%s  [%s %s]\n%s%s" % [it.name, Loot.RANKS[it.rank], it.slot, Loot.describe(it), worn], 24, Look.RANK_COLORS[it.rank])
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		var id: int = it.id
 		var b := _button(line, "BUY %d" % Loot.price(it), func() -> void: _act("buy", id, show_shop))
 		b.custom_minimum_size.x = 260
-		b.disabled = sim.gold < Loot.price(it)
-	if sim.shop.is_empty():
+		b.disabled = sim.h.gold < Loot.price(it)
+	if sim.h.shop.is_empty():
 		_label(list, "Nothing left on the blanket.", 28, Look.MUTED)
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_child(row)
 	var g := _button(row, "UNSEEN PIECE  %d" % sim.gamble_price(), func() -> void: _act("gamble", true, show_shop))
 	g.custom_minimum_size.x = 520
-	g.disabled = sim.gold < sim.gamble_price()
+	g.disabled = sim.h.gold < sim.gamble_price()
 	var t := _button(row, "FILL TEA  %d" % sim.refill_price(), func() -> void: _act("refill", true, show_shop))
 	t.custom_minimum_size.x = 380
-	t.disabled = sim.gold < sim.refill_price() or sim.teas >= sim.max_teas()
+	t.disabled = sim.h.gold < sim.refill_price() or sim.h.teas >= sim.max_teas()
 	var row2 := HBoxContainer.new()
 	row2.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_child(row2)
@@ -597,11 +624,11 @@ func _apply_settings() -> void:
 
 ## the run is kept at the start of every province
 func _save_run() -> void:
-	if not keep or replay != null:
+	if not keep or replay != null or online != null:
 		return
 	var f := FileAccess.open("user://run.sav", FileAccess.WRITE)
 	if f != null:
-		f.store_var({"version": Look.VERSION, "seed": _seed, "cls": sim.cls, "depth": sim.depth, "carry": sim.carry()})
+		f.store_var({"version": Look.VERSION, "seed": _seed, "cls": sim.h.cls, "depth": sim.depth, "carry": sim.carry()})
 
 
 func saved_run() -> Dictionary:
@@ -712,10 +739,15 @@ func _button(box: Container, text: String, act: Callable, focus := false) -> But
 func pause() -> void:
 	if not playing():
 		return
+	if online != null:                       # nothing stops, it only asks
+		touch.release()
+		controls.clear()
+		online.pause()
+		return
 	if replay != null:
 		_end_replay()
 		return
-	get_tree().paused = true
+	get_tree().paused = online == null
 	touch.release()
 	controls.clear()
 	menu.show_pause()
@@ -726,6 +758,8 @@ func _tuning_text() -> String:
 
 
 func show_tuning(back := Callable()) -> void:
+	if online != null:
+		return
 	if not back.is_valid():
 		back = show_main
 		if page == "pause":
@@ -733,7 +767,7 @@ func show_tuning(back := Callable()) -> void:
 		elif sim != null and not away:
 			back = resume
 	if sim != null:
-		get_tree().paused = true
+		get_tree().paused = online == null
 	var cols := 2 if menu.big() else 1
 	menu.open("tuning", "TUNING", back, {"dim": sim != null, "area": Rect2(145 if cols == 2 else 560, 236, 1630 if cols == 2 else 800, 820), "cols": cols, "width": 800.0, "title_at": Vector2(960, 150), "tip_at": Vector2(960, 1062), "tip_align": 1})
 	for row: Array in SLIDERS:
@@ -754,16 +788,16 @@ func show_tuning(back := Callable()) -> void:
 func show_bag() -> void:
 	if sim == null:
 		return
-	var box := _open("bag", "BAG  -  %d GOLD" % sim.gold, 1500.0, 0.92)
-	get_tree().paused = true
-	_label(box, "You wear" if not sim.gear.is_empty() else "You wear nothing yet", 24, Look.MUTED)
+	var box := _open("bag", "BAG  -  %d GOLD" % sim.h.gold, 1500.0, 0.92)
+	get_tree().paused = online == null
+	_label(box, "You wear" if not sim.h.gear.is_empty() else "You wear nothing yet", 24, Look.MUTED)
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 20)
 	box.add_child(grid)
 	for slot in Loot.SLOTS:
-		if sim.gear.has(slot):
-			var it: Dictionary = sim.gear[slot]
+		if sim.h.gear.has(slot):
+			var it: Dictionary = sim.h.gear[slot]
 			var cell := HBoxContainer.new()
 			cell.custom_minimum_size.x = 730
 			grid.add_child(cell)
@@ -778,7 +812,7 @@ func show_bag() -> void:
 	var list := VBoxContainer.new()
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(list)
-	var items := sim.bag.duplicate()
+	var items := sim.h.bag.duplicate()
 	items.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return Loot.score(a) > Loot.score(b))
 	for it: Dictionary in items:
 		var line := HBoxContainer.new()
@@ -788,7 +822,7 @@ func show_bag() -> void:
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		var id: int = it.id
-		if int(it.cls) == sim.cls:
+		if int(it.cls) == sim.h.cls:
 			_button(line, "WEAR", func() -> void: _bag_action("equip", id)).custom_minimum_size.x = 190
 		_button(line, "SELL %d" % Loot.value(it), func() -> void: _bag_action("sell", id)).custom_minimum_size.x = 220
 	if items.is_empty():
@@ -818,27 +852,77 @@ func _item_picture(box: Container, it: Dictionary, side: int) -> void:
 
 func show_cleared() -> void:
 	var box := _open("cleared", "THE LANTERN BURNS")
-	_label(box, "Province %d is yours again.\n%d Unlit cut down, %d gold." % [sim.depth, sim.kills, sim.gold], 32)
-	_button(box, "ON TO PROVINCE %d" % (sim.depth + 1), func() -> void: _level(sim.cls, sim.depth + 1, sim.carry()), true)
+	_label(box, "Province %d is yours again.\n%d Unlit cut down, %d gold." % [sim.depth, sim.h.kills, sim.h.gold], 32)
+	_button(box, "ON TO PROVINCE %d" % (sim.depth + 1), func() -> void: _level(sim.h.cls, sim.depth + 1, sim.carry()), true)
 	_button(box, "SKILLS  (%d to spend)" % sim.points(), show_skills)
 	_button(box, "BAG", show_bag)
 	_copy_button(box)
 	_button(box, "MAIN MENU", func() -> void:
 		var carry := sim.carry()
-		var cls := sim.cls
+		var cls := sim.h.cls
 		var depth := sim.depth + 1
 		_level(cls, depth, carry)
 		show_main())
 
 
+## a match: a province begins for everybody
+func province() -> void:
+	_close()
+	world.colors = Online.COLORS
+	world.start(sim)
+	hud.start()
+	controls.clear()
+	touch.release()
+	if sim.depth > 1 or sim.tries > 0:
+		hud.say("Province %d" % sim.depth, Look.GOLD)
+
+
+## a match: a wish of this player has come back, the open page shows the new state
+func page_again() -> void:
+	match _page:
+		"bag":
+			show_bag()
+		"skills":
+			show_skills()
+		"shop":
+			show_shop()
+
+
+## a match: the lantern burns, and the group goes on when everybody has said so
+func show_rest() -> void:
+	if not sim.lit:
+		return
+	var box := _open("cleared", "THE LANTERN BURNS", 900.0, 0.55)
+	var text := _label(box, "", 32)
+	var go := _button(box, "ON TO PROVINCE %d" % (sim.depth + 1), online.ready)
+	_button(box, "SKILLS  (%d to spend)" % sim.points(), show_skills)
+	_button(box, "BAG", show_bag)
+	_button(box, "LOOK AROUND", _close)
+	var tell := func() -> void:
+		var waiting: Array[String] = []
+		for a in sim.heroes:
+			if a.here and not sim.ready[a.slot]:
+				waiting.append(online.names[a.slot])
+		text.text = "%d Unlit cut down by you, %d gold.\nWaiting for %s: %d" % [sim.h.kills, sim.h.gold, ", ".join(waiting), maxi(0, ceili((sim.REST - sim.rest) / 60.0))]
+		go.disabled = sim.ready[sim.mine]
+	tell.call()
+	var clock := Timer.new()
+	clock.wait_time = 0.25
+	clock.autostart = true
+	clock.timeout.connect(func() -> void:
+		if sim.lit:
+			tell.call())
+	box.add_child(clock)
+
+
 func show_death() -> void:
 	var box := _open("death", "THE DARK TAKES YOU", 1000.0)
-	var lost := sim.gold / 5
+	var lost := sim.h.gold / 5
 	_label(box, "You wake at the last lantern. %d gold is gone, your gear stays." % lost, 30)
 	_button(box, "TRY THIS PROVINCE AGAIN", func() -> void:
 		var c := sim.carry()
-		c.gold = sim.gold - lost
-		_level(sim.cls, sim.depth, c), true)
+		c.gold = sim.h.gold - lost
+		_level(sim.h.cls, sim.depth, c), true)
 	_copy_button(box)
 	_button(box, "MAIN MENU", show_main)
 
@@ -894,16 +978,16 @@ func _demo_scene() -> void:
 		var m: Sim.Mob = sim.mobs[i]
 		if i < places.size():
 			m.kind = places[i][0]
-			m.x = sim.x + float(places[i][1])
-			m.y = sim.y + float(places[i][2])
+			m.x = sim.h.x + float(places[i][1])
+			m.y = sim.h.y + float(places[i][2])
 			m.awake = true
 		else:
 			m.x = -90.0
 	var it := Loot.roll(sim.rng, 999, 0, 3, 1.0)
-	sim.drops.append([sim.x + 1.5, sim.y + 2.2, 0, it])
-	sim.drops.append([sim.x - 1.2, sim.y + 1.6, 9, null])
-	sim.fx = 1.0
-	sim.fy = 0.0
+	sim.drops.append([sim.h.x + 1.5, sim.h.y + 2.2, 0, it])
+	sim.drops.append([sim.h.x - 1.2, sim.h.y + 1.6, 9, null])
+	sim.h.fx = 1.0
+	sim.h.fy = 0.0
 	world.calm = true                        # nothing moves with the clock
 	for n in 3:
 		world.update(0.0)
@@ -973,5 +1057,5 @@ func _unhandled_input(e: InputEvent) -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and keep and replay == null and playing() and bot == null and not touch.forced:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and online == null and keep and replay == null and playing() and bot == null and not touch.forced:
 		pause()

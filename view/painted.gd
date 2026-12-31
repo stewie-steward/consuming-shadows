@@ -141,7 +141,7 @@ func _ready() -> void:
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.albedo_texture = shade
 	m.vertex_color_use_as_albedo = true
-	_shadows = _multi(disc, m, POOL + 1, true)
+	_shadows = _multi(disc, m, POOL + 4, true)
 	_disc_mesh = disc
 	_disc_mat = m
 	for c in _lantern.get_children():
@@ -185,6 +185,48 @@ func _build_hero() -> void:
 	_figure = _sprite()
 	_hero.add_child(_figure)
 	_lamp.light_energy = 0.0
+
+
+func _build_figure(f: Friend) -> void:
+	var own := _figure
+	_build_hero()
+	f.figure = _figure
+	_figure = own
+
+
+func _show_friend(f: Friend, a: Sim.Hero) -> void:
+	if a.fy < -0.35:
+		f.away = true
+	elif a.fy > -0.1:
+		f.away = false
+	if a.fx < -0.15:
+		f.left = true
+	elif a.fx > 0.15:
+		f.left = false
+	f.node.position.y = absf(sin(_time * 11.0 + f.slot)) * 0.1 if a.moving else 0.0
+	_pose(f.figure, a, f.attack, f.away, f.left)
+
+
+## one picture for what a hero does
+func _pose(figure: Sprite3D, a: Sim.Hero, attack: float, back: bool, left: bool) -> void:
+	var who := "sam" if a.cls == Sim.SAMURAI else "yum"
+	var pose := "idle"
+	if attack > 0.0 or a.drawn or a.parry > 0.0 or a.whirl > 0.0:
+		pose = "attack"
+	elif back:
+		pose = "back"
+	elif a.moving and fposmod(_time * 5.0, 2.0) < 1.0:
+		pose = "walk"
+	var flip := left
+	if a.whirl > 0.0:
+		flip = fposmod(_time * 12.0, 2.0) < 1.0
+	_show(figure, who + "_" + pose, HERO_TALL, flip, who + "_idle")
+	figure.modulate = Color(1.6, 1.6, 1.9) if a.safe > 0.0 else Color.WHITE
+	figure.scale = Vector3.ONE
+	if a.dead:                           # lies on the ground
+		_show(figure, who + "_idle", HERO_TALL, left, who + "_idle")
+		figure.modulate = Color(0.45, 0.42, 0.6)
+		figure.scale = Vector3(1.15, 0.32, 1.0)
 
 
 func _ground_mat() -> ShaderMaterial:
@@ -395,32 +437,19 @@ func update(dt: float) -> void:
 		return
 	super.update(dt)
 	_attack = maxf(0.0, _attack - dt)
-	if sim.fy < -0.35:
+	if sim.h.fy < -0.35:
 		_away = true
-	elif sim.fy > -0.1:
+	elif sim.h.fy > -0.1:
 		_away = false
-	if sim.fx < -0.15:
+	if sim.h.fx < -0.15:
 		_left = true
-	elif sim.fx > 0.15:
+	elif sim.h.fx > 0.15:
 		_left = false
-	var who := "sam" if sim.cls == Sim.SAMURAI else "yum"
-	var pose := "idle"
-	var attacking := _attack > 0.0 or sim.drawn or sim.parry > 0.0 or sim.whirl > 0.0
-	if attacking:
-		pose = "attack"
-	elif _away:
-		pose = "back"
-	elif sim.moving and fposmod(_time * 5.0, 2.0) < 1.0:
-		pose = "walk"
-	var flip := _left
-	if sim.whirl > 0.0:
-		flip = fposmod(_time * 12.0, 2.0) < 1.0
-	_show(_figure, who + "_" + pose, HERO_TALL, flip, who + "_idle")
-	_hero.rotation.y = 0.0
-	_hero.position.y = absf(sin(_time * 11.0)) * 0.1 if sim.moving else 0.0
-	_figure.modulate = Color(1.6, 1.6, 1.9) if sim.safe > 0.0 else Color.WHITE
+	_pose(_figure, sim.h, _attack, _away, _left)
+	_hero.rotation = Vector3.ZERO
+	_hero.position.y = absf(sin(_time * 11.0)) * 0.1 if sim.h.moving else 0.0
 	for m in _ground_mats + _card_mats:
-		m.set_shader_parameter("hero", Vector3(sim.x, 0, sim.y))
+		m.set_shader_parameter("hero", Vector3(sim.h.x, 0, sim.h.y))
 	if sim.lit or sim.lantern > 0.5:
 		_show(_lantern_card, "lantern_lit", 3.0, false)
 	else:
@@ -430,11 +459,17 @@ func update(dt: float) -> void:
 func _draw_mobs() -> void:
 	var used := 0
 	var s := 0
-	_shadows.multimesh.set_instance_transform(s, Transform3D(Basis().scaled(Vector3(0.75, 1, 0.55)), Vector3(sim.x, 0.02, sim.y)))
+	_shadows.multimesh.set_instance_transform(s, Transform3D(Basis().scaled(Vector3(0.75, 1, 0.55)), Vector3(sim.h.x, 0.02, sim.h.y)))
 	_shadows.multimesh.set_instance_color(s, Color.WHITE)
 	s += 1
+	for f in _friends:
+		var a := sim.heroes[f.slot]
+		if a.here:
+			_shadows.multimesh.set_instance_transform(s, Transform3D(Basis().scaled(Vector3(0.75, 1, 0.55)), Vector3(a.x, 0.02, a.y)))
+			_shadows.multimesh.set_instance_color(s, Color.WHITE)
+			s += 1
 	for m in sim.mobs:
-		if used >= POOL or absf(m.x - sim.x) > 22.0 or absf(m.y - sim.y) > 18.0:
+		if used >= POOL or absf(m.x - sim.h.x) > 22.0 or absf(m.y - sim.h.y) > 18.0:
 			continue
 		var k := m.kind
 		var sprite := _pool[used]
@@ -460,7 +495,7 @@ func _draw_mobs() -> void:
 		if m.leap > 0.0:
 			var part := clampf(m.leap / 0.32, 0.0, 1.0)
 			high = part * (1.0 - part) * 5.0
-		_show(sprite, NAMES[k], tall, sim.x < m.x)
+		_show(sprite, NAMES[k], tall, sim.h.x < m.x)
 		sprite.modulate = tint
 		sprite.scale = Vector3(swell * (1.0 - breathe), swell * (1.0 + breathe), 1.0)
 		sprite.position = Vector3(m.x, high, m.y)
@@ -473,6 +508,13 @@ func _draw_mobs() -> void:
 	for i in range(used, POOL):
 		_pool[i].visible = false
 	_shadows.multimesh.visible_instance_count = s
+
+
+func event_of(e: Array, slot: int, own: bool) -> void:
+	var kept := _attack
+	super.event_of(e, slot, own)
+	if not own:
+		_attack = kept
 
 
 func event(e: Array) -> void:

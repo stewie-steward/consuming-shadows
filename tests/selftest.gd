@@ -14,7 +14,7 @@ static func _play(seed_value: int, cls: int, steps: int, mercy: bool) -> Sim:
 		sim.tune_hurt = 0.3
 	var bot := Bot.new()
 	for i in steps:
-		if sim.lit or sim.dead:
+		if sim.lit or sim.h.dead:
 			break
 		sim.step(bot.order(sim))
 	return sim
@@ -30,11 +30,11 @@ static func _reflect() -> bool:
 	if sim.reflect_power() != 0.0:
 		print("FAIL reflection without skill or gear")
 		ok = false
-	sim.ranks["reflect"] = 4
+	sim.h.ranks["reflect"] = 4
 	var base := sim.reflect_power()
-	sim.gear["charm"] = piece
+	sim.h.gear["charm"] = piece
 	var geared := sim.reflect_power()
-	sim.gear["head"] = many
+	sim.h.gear["head"] = many
 	var capped := sim.reflect_power()
 	if not (geared > base and geared <= base * 1.26 and capped <= base * 1.31):
 		print("FAIL reflection: skill %.1f, with gear %.1f, capped %.1f" % [base, geared, capped])
@@ -61,7 +61,7 @@ static func run(matches: int) -> bool:
 		if a.state_hash() != b.state_hash():
 			print("FAIL same orders, other state (hero %d)" % cls)
 			ok = false
-		print("SELFTEST hash hero %d: %d (kills %d, tick %d)" % [cls, a.state_hash(), a.kills, a.tick])
+		print("SELFTEST hash hero %d: %d (kills %d, tick %d)" % [cls, a.state_hash(), a.h.kills, a.tick])
 		var won := 0
 		var lost := 0
 		var ticks := 0
@@ -73,7 +73,7 @@ static func run(matches: int) -> bool:
 			if sim.lit:
 				won += 1
 				ticks += sim.tick
-			elif sim.dead:
+			elif sim.h.dead:
 				lost += 1
 		var mean := (Time.get_ticks_usec() - usec) / 1000.0 / maxi(1, steps)
 		print("SELFTEST hero %d: %d provinces, won %d, died %d, stuck %d, mean %.0f s, step %.3f ms" % [cls, matches, won, lost, matches - won - lost, ticks * Sim.DT / maxi(1, won), mean])
@@ -89,16 +89,16 @@ static func run(matches: int) -> bool:
 			sim.setup(4242, cls, depth, carry)
 			sim.tune_hurt = 0.4
 			var bot := Bot.new()
-			if not sim.shop.is_empty():
+			if not sim.h.shop.is_empty():
 				var o := Sim.Order.new()
-				o.buy = sim.shop[0].id
+				o.buy = sim.h.shop[0].id
 				o.gamble = true
 				sim.step(o)
 			for i in 36000:
-				if sim.lit or sim.dead:
+				if sim.lit or sim.h.dead:
 					break
 				sim.step(bot.order(sim))
-			line.append("%d %s %s lv%d" % [depth, Map.ZONE_NAMES[sim.zone], "won" if sim.lit else ("died" if sim.dead else "stuck"), sim.level])
+			line.append("%d %s %s lv%d" % [depth, Map.ZONE_NAMES[sim.zone], "won" if sim.lit else ("died" if sim.h.dead else "stuck"), sim.h.level])
 			if not sim.lit and matches > 4:
 				print("note: hero %d did not finish province %d" % [cls, depth])
 			carry = sim.carry().duplicate(true)

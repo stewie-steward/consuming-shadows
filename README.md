@@ -35,6 +35,13 @@ This is an early test version. Two looks in Settings > Game: painted and retro (
 
 F1: tuning sliders. F3: frames per second.
 
+## Multiplayer
+Two to four players go through the same provinces together, over the [play hub](https://github.com/stewie-steward/play-server). Everybody picks a hero there, the samurai or the archer.
+- Everybody gets the experience, gold on the ground counts for everybody, and gear is rolled for each hero.
+- There are more creatures, and they are tougher, the more heroes there are.
+- A fallen hero gets up again when a friend stands beside them for 3 seconds, or when the lantern is lit. When all have fallen, the province begins again and a fifth of the gold is gone.
+- Nothing pauses. Whoever loses the connection comes back into the running match; after 20 seconds the others go on without that hero until then.
+
 ## Leaderboard and replays
 Every lantern you light puts your run into the leaderboard. A finished province can be copied as a replay code and watched from Settings > Replay or from the leaderboard.
 

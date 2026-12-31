@@ -136,7 +136,7 @@ func _draw() -> void:
 	draw_circle(o, R_STICK, base, true, -1.0, true)
 	draw_arc(o, R_STICK, 0.0, TAU, 64, Color(Look.ACCENT, 0.55 if _stick_on else 0.28), 4.0, true)
 	draw_circle(k, 54.0, Color(Look.ACCENT, 0.55 if _stick_on else 0.22), true, -1.0, true)
-	var waits := {"attack": 0.0, "dodge": sim.cd_dodge / 0.9, "alt": sim.cd_alt / (1.4 if sim.cls == 0 else 3.0), "skill1": sim.cd_skill1 / (4.0 if sim.cls == 0 else 6.0), "skill2": sim.cd_skill2 / (7.0 if sim.cls == 0 else 8.0), "tea": 0.0}
+	var waits := {"attack": 0.0, "dodge": sim.h.cd_dodge / 0.9, "alt": sim.h.cd_alt / (1.4 if sim.h.cls == 0 else 3.0), "skill1": sim.h.cd_skill1 / (4.0 if sim.h.cls == 0 else 6.0), "skill2": sim.h.cd_skill2 / (7.0 if sim.h.cls == 0 else 8.0), "tea": 0.0}
 	for n: String in BUTTONS:
 		if n == "trade" and not sim.at_trader():
 			continue
@@ -149,12 +149,12 @@ func _draw() -> void:
 		var wait: float = clampf(waits.get(n, 0.0), 0.0, 1.0)
 		if wait > 0.0:
 			draw_arc(at, r - 9.0, -PI / 2, -PI / 2 + TAU * wait, 40, Color(Look.MUTED, 0.8), 10.0, true)
-		var label: String = NAMES[sim.cls].get(n, n.to_upper())
-		var picture := "a_" + str({"alt": "block" if sim.cls == 0 else "volley", "skill1": "dash" if sim.cls == 0 else "rain", "skill2": "whirl" if sim.cls == 0 else "snare", "attack": "attack_sam" if sim.cls == 0 else "attack_yum"}.get(n, n))
+		var label: String = NAMES[sim.h.cls].get(n, n.to_upper())
+		var picture := "a_" + str({"alt": "block" if sim.h.cls == 0 else "volley", "skill1": "dash" if sim.h.cls == 0 else "rain", "skill2": "whirl" if sim.h.cls == 0 else "snare", "attack": "attack_sam" if sim.h.cls == 0 else "attack_yum"}.get(n, n))
 		if n != "pause":
 			Look.round_icon(self, at, r - 12.0, picture, 0.35 if wait > 0.0 else (1.0 if on else 0.85))
 		if n == "tea":
-			label = "TEA %d" % sim.teas
+			label = "TEA %d" % sim.h.teas
 		if n == "skills" and sim.points() > 0:
 			label = "SKILL %d" % sim.points()
 			draw_arc(at, r + 7.0, 0.0, TAU, 48, Look.GOLD, 5.0, true)

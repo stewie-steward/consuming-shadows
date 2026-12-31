@@ -9,19 +9,19 @@ func order(sim: Sim) -> Sim.Order:
 	o.best = sim.tick % 600 == 599
 	if sim.points() > 0:
 		var low := 99
-		for s: Dictionary in Skills.of(sim.cls):
-			if sim.rank(s.id) < mini(low, int(s.max)) and Skills.open(sim.cls, sim.ranks, s):
+		for s: Dictionary in Skills.of(sim.h.cls):
+			if sim.rank(s.id) < mini(low, int(s.max)) and Skills.open(sim.h.cls, sim.h.ranks, s):
 				low = sim.rank(s.id)
 				o.learn = s.id
-	o.tea = sim.hp < sim.max_hp * 0.4
-	var m := sim.nearest(9.0 if sim.cls == Sim.YUMI else 5.0)
+	o.tea = sim.h.hp < sim.h.max_hp * 0.4
+	var m := sim.nearest(9.0 if sim.h.cls == Sim.YUMI else 5.0)
 	if m != null:
-		var dx := m.x - sim.x
-		var dy := m.y - sim.y
+		var dx := m.x - sim.h.x
+		var dy := m.y - sim.h.y
 		var d := sqrt(dx * dx + dy * dy)
 		o.ax = dx
 		o.ay = dy
-		if sim.cls == Sim.SAMURAI:
+		if sim.h.cls == Sim.SAMURAI:
 			o.attack = d < 2.2
 			if not o.attack:
 				o.has_goto = true
@@ -47,7 +47,7 @@ func order(sim: Sim) -> Sim.Order:
 		var best := 1.0e12
 		for g in sim.mobs:
 			if sim._guard_ids.has(g.id):
-				var d := (g.x - sim.x) * (g.x - sim.x) + (g.y - sim.y) * (g.y - sim.y)
+				var d := (g.x - sim.h.x) * (g.x - sim.h.x) + (g.y - sim.h.y) * (g.y - sim.h.y)
 				if d < best:
 					best = d
 					o.gx = g.x
