@@ -4,7 +4,7 @@ A top-down hack and slay: cut back the living dark that drinks the colour from t
 
 **Play:** https://stewie-steward.github.io/consuming-shadows/
 
-Two looks in Settings > Game: painted and retro (plain shapes).
+Three looks in Settings > Video: painted, retro (plain shapes) and Retro 2 (the first painted look, kept as it was).
 
 ## Rules
 - Pick the samurai (katana) or the archer (long bow).

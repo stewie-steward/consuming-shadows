@@ -182,14 +182,167 @@ func _input_test() -> void:
 		app.held = false
 		app.show_main()
 		await _wait(0.2)
+	await _pages_test()
 	await _menu_test()
+
+
+## the pages of a run, used as a finger and as a gamepad would
+func _pages_test() -> void:
+	app.fixed_seed = 12
+	app._seed = 12
+	app._level(0, 6, {"gold": 900, "level": 9, "ranks": {}})
+	await _wait(0.4)
+	var sim: Sim = app.sim
+	sim.h.gear.clear()
+	sim.h.bag.clear()
+	for i in 30:
+		sim.h.bag.append(Loot.roll(sim.rng, 7000 + i, 0, 6, 0.25))
+	app.show_bag()
+	await _wait(0.4)
+	var cell: Button = _cells()[3]
+	var id: int = cell.it.id
+	var slot: String = cell.it.slot
+	await _tap(cell)
+	await _tap(_named("wear"))
+	_check(sim.h.gear.has(slot) and int(sim.h.gear[slot].id) == id, "bag: a piece chosen by touch is worn")
+	var gold := sim.h.gold
+	var count := sim.h.bag.size()
+	await _tap(_cells()[1])
+	await _tap(_named("sell"))
+	_check(sim.h.bag.size() == count - 1 and sim.h.gold > gold and app.page == "bag", "bag: sold by touch")
+	var shown := _cells()
+	var best: int = shown[0].it.id
+	var next_one: int = shown[8].it.id
+	await _tap(shown[7])
+	await _tap(_named("sell"))
+	var focused: Control = get_viewport().gui_get_focus_owner()
+	_check(focused in _cells() and focused.it.id == next_one and focused.it.id != best, "bag: after a sale the neighbour is chosen, not the best piece")
+	var scroll: ScrollContainer = app._sheet.find_child("grid_scroll", true, false)
+	var from: Vector2 = _cells()[5].get_global_rect().get_center()
+	count = sim.h.bag.size()
+	var down := InputEventScreenTouch.new()      # handed to the interface itself: a scroll box follows screen touches
+	down.position = from
+	down.pressed = true
+	get_viewport().push_input(down, true)
+	for i in 10:
+		await _wait(0.03)
+		var move := InputEventScreenDrag.new()
+		move.position = from - Vector2(0, 30 * (i + 1))
+		move.relative = Vector2(0, -30)
+		get_viewport().push_input(move, true)
+	var up := InputEventScreenTouch.new()
+	up.position = from - Vector2(0, 300)
+	get_viewport().push_input(up, true)
+	await _wait(0.3)
+	_check(scroll.scroll_vertical > 100 and sim.h.bag.size() == count, "bag: a drag on a piece scrolls the grid (%d)" % scroll.scroll_vertical)
+	# gamepad: A goes to the buttons, B back to the grid, B again closes
+	app._close()
+	app.show_bag()
+	await _wait(0.4)
+	var first: Control = get_viewport().gui_get_focus_owner()
+	_check(first in _cells(), "bag: a piece has the focus")
+	await _pad(JOY_BUTTON_A)
+	_check(get_viewport().gui_get_focus_owner() == _named("wear") or get_viewport().gui_get_focus_owner() == _named("sell"), "bag: pad A goes to the buttons")
+	await _pad(JOY_BUTTON_B)
+	_check(get_viewport().gui_get_focus_owner() == first and app.page == "bag", "bag: pad B goes back to the piece")
+	count = sim.h.bag.size()
+	await _pad(JOY_BUTTON_A)
+	await _pad(JOY_BUTTON_A)
+	_check(sim.h.bag.size() <= count and get_viewport().gui_get_focus_owner() != null, "bag: pad A acts and keeps a focus")
+	_check(get_viewport().gui_get_focus_owner() in _cells(), "bag: after that the focus is on a piece again")
+	await _pad(JOY_BUTTON_B)
+	_check(app.page == "", "bag: pad B closes")
+	_check(sim.h.cd_dodge == 0.0, "and that press is no dodge")
+
+	app.show_skills()
+	await _wait(0.4)
+	await _tap(_named_cell("life"))
+	await _tap(_named("learn"))
+	_check(sim.rank("life") == 1, "skills: learned by touch")
+	app._close()
+	if sim.has_trader and not sim.h.shop.is_empty():
+		sim.h.gold = 5000
+		app.show_shop()
+		await _wait(0.4)
+		count = sim.h.bag.size()
+		await _tap(_cells()[0])
+		await _tap(_named("buy"))
+		_check(sim.h.bag.size() == count + 1, "trader: bought by touch")
+		app._close()
+	else:
+		_check(false, "trader: this province has one")
+
+	app.pause()
+	await _wait(0.3)
+	await _tap_row("SETTINGS")
+	_check(app.page == "settings", "pause: settings by touch")
+	_key(KEY_ESCAPE, true)
+	await _wait(0.2)
+	_key(KEY_ESCAPE, false)
+	await _wait(0.2)
+	_check(app.page == "pause" and app._sheet != null, "pause: and back to the pause page")
+	for b: JoyButton in [JOY_BUTTON_B, JOY_BUTTON_START]:
+		for i in 12:                               # down to SETTINGS and press it
+			var f: Control = get_viewport().gui_get_focus_owner()
+			if f is Button and f.text == "SETTINGS":
+				break
+			await _pad(JOY_BUTTON_DPAD_DOWN if i % 2 == 0 else JOY_BUTTON_DPAD_RIGHT)
+		await _pad(JOY_BUTTON_A)
+		_check(app.page == "settings", "pause: settings by pad")
+		await _pad(b)
+		_check(app.page == "pause" and app._sheet != null, "pause: and pad %s leads back" % ("B" if b == JOY_BUTTON_B else "Start"))
+	await _pad(JOY_BUTTON_A)
+	_check(app.page == "", "pause: pad A presses CONTINUE")
+	app.pause()
+	await _wait(0.3)
+	await _pad(JOY_BUTTON_B)
+	_check(app.page == "", "pause: pad B goes on")
+	app.held = false
+	app.show_main()
+	await _wait(0.2)
+
+
+func _cells() -> Array:
+	return app._sheet.find_children("*", "Button", true, false).filter(func(b: Node) -> bool: return b.get("it") is Dictionary and not b.it.is_empty() and b.get_parent() is GridContainer)
+
+
+func _named_cell(skill: String) -> Button:
+	for b: Node in app._sheet.find_children("*", "Button", true, false):
+		if b.get("skill") is Dictionary and b.skill.get("id") == skill:
+			return b
+	return null
+
+
+func _named(name_: String) -> Button:
+	return app._sheet.find_child(name_, true, false)
+
+
+func _tap(c: Control) -> void:
+	await _wait(0.15)
+	var at := c.get_global_rect().get_center()
+	_finger(5, at, true)
+	_mouse(at, true)
+	await _wait(0.08)
+	_finger(5, at, false)
+	_mouse(at, false)
+	await _wait(0.25)
+
+
+func _pad(b: JoyButton) -> void:
+	for down in [true, false]:
+		var e := InputEventJoypadButton.new()
+		e.button_index = b
+		e.pressed = down
+		Input.parse_input_event(e)
+		await _wait(0.12)
 
 
 ## taps the menu line with this text, as a finger would
 func _tap_row(text: String) -> void:
 	await _wait(0.15)
-	for row in app.menu.items:
-		if row.text == text and not row.dead:
+	var rows: Array = app.menu.items.duplicate() if app._sheet == null else app._sheet.find_children("*", "Button", true, false)
+	for row in rows:
+		if row.text == text and not (row.disabled if row is Button else row.dead):
 			var at: Vector2 = row.get_global_rect().get_center()
 			_finger(5, at, true)
 			_mouse(at, true)

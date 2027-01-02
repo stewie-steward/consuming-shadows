@@ -19,7 +19,15 @@ static func _entry(group: String, name_: String, path: String, h: float) -> Dict
 	var e := _picture(path, h)
 	e.group = group
 	e.name = name_
+	e.path = path
 	return e
+
+
+## "Retro 2": the same list with the action and skill pictures of the first painted look
+static func first(entries: Array) -> Array:
+	return entries.map(func(e: Dictionary) -> Dictionary:
+		var then := str(e.get("path", "")).replace("res://art/icons/", "res://art/retro2/icons/")
+		return _entry(e.group, e.name, then, 96.0) if then != str(e.get("path", "")) and ResourceLoader.exists(then) else e)
 
 
 ## the painted forest floor behind every cell, darkened so the names stay readable

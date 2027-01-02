@@ -20,11 +20,23 @@ var _time := 0.0
 var _tip: Array = []                   ## the advice on screen (keys, gamepad, touch), and how long it has been there
 var _tip_age := 0.0
 var _told := {}
+var _fly: Control                       ## numbers, arrows and the red edge: these move every frame
+var _orbs: Control                      ## the two glass balls: their surface never stands still
+var _shown: Array = []                  ## what the panels were last drawn from
 
 
 func _ready() -> void:
 	size = Vector2(1920, 1080)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fly = Control.new()
+	_fly.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fly.show_behind_parent = true      # under the panels, as when all was drawn in one go
+	_fly.draw.connect(_draw_fly)
+	add_child(_fly)
+	_orbs = Control.new()
+	_orbs.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_orbs.draw.connect(_draw_orbs)
+	add_child(_orbs)
 
 
 func _input(e: InputEvent) -> void:
@@ -102,7 +114,36 @@ func _process(dt: float) -> void:
 		_messages = _messages.filter(func(m: Array) -> bool: return m[1] < 4.0)
 		_reveal(app.sim)
 		_tips(app.sim, dt)
-	queue_redraw()
+	_fly.queue_redraw()
+	_orbs.queue_redraw()
+	# building the panels anew costs milliseconds on a phone: only when something on them is different
+	var now := _state(app.sim)
+	if now != _shown:
+		_shown = now
+		queue_redraw()
+
+
+## everything the panels are drawn from, as finely as it can be seen
+func _state(sim: Sim) -> Array:
+	var h = sim.h
+	var boss := -1
+	for m in sim.mobs:
+		if m.kind == Sim.ECLIPSE and m.awake and not m.dead:
+			boss = int(m.hp / m.max_hp * 680.0)
+			break
+	var online: Array = []
+	if app.online != null:
+		online = [app.online.note()]
+		for a in sim.heroes:
+			online.append(Vector3i(int(a.x * 2.0), int(a.y * 2.0), int(a.here)))
+	var said: Array = []
+	for m: Array in _messages:
+		said.append([m[0], int(clampf(4.0 - float(m[1]), 0.0, 1.0) * 20.0)])
+	var tip := "" if _tip.is_empty() or _tip_age >= 5.0 else str(_tip[0]) + str(int(clampf(5.0 - _tip_age, 0.0, 1.0) * 20.0))
+	return [app.touch.enabled, pad, sim.depth, sim.zone, sim.guards, sim.lit, int(sim.lantern * 300.0), boss, online, said, tip,
+		int(clampf(14.0 - _age, 0.0, 1.0) * 20.0), app.replay != null, Vector2i(int(h.x * 3.4), int(h.y * 3.4)), h.cls, h.level, h.gold,
+		h.bag.size(), sim.points(), int(_xp(sim) * 500.0), sim.at_trader(),
+		ceili(h.cd_alt * 60.0), ceili(h.cd_skill1 * 60.0), ceili(h.cd_skill2 * 60.0), ceili(h.cd_dodge * 60.0)]
 
 
 ## one short piece of advice when it is first needed: the first enemy, the first hit, the first low life
@@ -132,7 +173,7 @@ func _tips(sim: Sim, dt: float) -> void:
 
 
 ## an arrow at the edge of the picture towards the lantern, as long as it is out of sight
-func _lantern_arrow(sim: Sim) -> void:
+func _lantern_arrow(sim: Sim, on_: CanvasItem) -> void:
 	var to := Vector2(sim.map.end_x - sim.h.x, sim.map.end_y - sim.h.y)
 	if to.length() < 2.0:
 		return
@@ -143,12 +184,12 @@ func _lantern_arrow(sim: Sim) -> void:
 	var dir: Vector2 = (world.camera.unproject_position(here + Vector3(to.x, 0, to.y).normalized() * 2.0) - world.camera.unproject_position(here)).normalized()
 	var reach := 440.0 if app.touch.enabled else 620.0        # on a phone the buttons take the right side
 	var p := Vector2(960, 520) + Vector2(dir.x * reach, dir.y * 280.0)
-	_arrow(p, dir, 36.0, Look.GOLD)
-	Look.heading(self, p + Vector2(0, 66), "Lantern", 28, Look.GOLD)
+	_arrow(on_, p, dir, 36.0, Look.GOLD)
+	Look.heading(on_, p + Vector2(0, 66), "Lantern", 28, Look.GOLD)
 
 
 ## the others: name and life over their heads, an arrow at the edge for who is out of sight
-func _friends(sim: Sim) -> void:
+func _friends(sim: Sim, on_: CanvasItem) -> void:
 	var on = app.online
 	for a in sim.heroes:
 		if not a.here:
@@ -162,11 +203,11 @@ func _friends(sim: Sim) -> void:
 			continue
 		if inside:
 			if a.dead:
-				Look.text(self, p + Vector2(0, -8), "DOWN" if own else "%s: HELP" % on.names[a.slot], 30, Look.DANGER, 1)
-				_bar(Rect2(p.x - 70, p.y, 140, 22), a.help / 3.0, Color("5f9e58"))
+				Look.text(on_, p + Vector2(0, -8), "DOWN" if own else "%s: HELP" % on.names[a.slot], 30, Look.DANGER, 1)
+				_bar_on(on_, Rect2(p.x - 70, p.y, 140, 22), a.help / 3.0, Color("5f9e58"))
 			else:
-				Look.text(self, p + Vector2(0, -8), on.names[a.slot], 28, col, 1)
-				_bar(Rect2(p.x - 60, p.y, 120, 20), a.hp / a.max_hp, Color("b01f24"))
+				Look.text(on_, p + Vector2(0, -8), on.names[a.slot], 28, col, 1)
+				_bar_on(on_, Rect2(p.x - 60, p.y, 120, 20), a.hp / a.max_hp, Color("b01f24"))
 			continue
 		var here := Vector3(sim.h.x, 1.0, sim.h.y)
 		var to := Vector3(a.x - sim.h.x, 0, a.y - sim.h.y)
@@ -174,23 +215,27 @@ func _friends(sim: Sim) -> void:
 			continue
 		var dir: Vector2 = (world.camera.unproject_position(here + to.normalized() * 2.0) - world.camera.unproject_position(here)).normalized()
 		var q := Vector2(960, 540) + Vector2(dir.x * 700.0, dir.y * 300.0)
-		_arrow(q, dir, 30.0, Look.DANGER if a.dead else col)
-		Look.text(self, q + Vector2(0, 56), "%s%s" % [on.names[a.slot], " IS DOWN" if a.dead else ""], 28, Look.DANGER if a.dead else col, 1)
+		_arrow(on_, q, dir, 30.0, Look.DANGER if a.dead else col)
+		Look.text(on_, q + Vector2(0, 56), "%s%s" % [on.names[a.slot], " IS DOWN" if a.dead else ""], 28, Look.DANGER if a.dead else col, 1)
 
 
 ## an arrow head with a dark edge, so that it reads on any ground
-func _arrow(p: Vector2, dir: Vector2, r: float, col: Color) -> void:
+func _arrow(on_: CanvasItem, p: Vector2, dir: Vector2, r: float, col: Color) -> void:
 	var side := dir.orthogonal()
 	var pts := PackedVector2Array([p + dir * r, p - dir * r * 0.45 + side * r * 0.75, p - dir * r * 0.12, p - dir * r * 0.45 - side * r * 0.75])
-	draw_colored_polygon(pts, col)
+	on_.draw_colored_polygon(pts, col)
 	pts.append(pts[0])
-	draw_polyline(pts, Look.INK, 4.0, true)
+	on_.draw_polyline(pts, Look.INK, 4.0, true)
+
+
+func _bar(r: Rect2, part: float, col: Color) -> void:
+	_bar_on(self, r, part, col)
 
 
 ## a bar in an iron frame: the filled part is lit from above
-func _bar(r: Rect2, part: float, col: Color) -> void:
+func _bar_on(on_: CanvasItem, r: Rect2, part: float, col: Color) -> void:
 	var inner := r.grow(-4.0)
-	draw_rect(inner, Color(0.02, 0.01, 0.01, 0.85))
+	on_.draw_rect(inner, Color(0.02, 0.01, 0.01, 0.85))
 	part = clampf(part, 0.0, 1.0)
 	if part > 0.005:
 		var a := inner.position
@@ -198,16 +243,33 @@ func _bar(r: Rect2, part: float, col: Color) -> void:
 		var h := inner.size.y
 		var top := col.lightened(0.35)
 		var low := col.darkened(0.55)
-		draw_polygon(PackedVector2Array([a, a + Vector2(w, 0), a + Vector2(w, h * 0.4), a + Vector2(0, h * 0.4)]), PackedColorArray([top, top, col, col]))
-		draw_polygon(PackedVector2Array([a + Vector2(0, h * 0.4), a + Vector2(w, h * 0.4), a + Vector2(w, h), a + Vector2(0, h)]), PackedColorArray([col, col, low, low]))
-	Look.frame(self, r.grow(3.0), "bar")
+		on_.draw_polygon(PackedVector2Array([a, a + Vector2(w, 0), a + Vector2(w, h * 0.4), a + Vector2(0, h * 0.4)]), PackedColorArray([top, top, col, col]))
+		on_.draw_polygon(PackedVector2Array([a + Vector2(0, h * 0.4), a + Vector2(w, h * 0.4), a + Vector2(w, h), a + Vector2(0, h)]), PackedColorArray([col, col, low, low]))
+	Look.frame(on_, r.grow(3.0), "bar")
 
 
 ## a number or short word on a small plate
-func _badge(at: Vector2, s: String, size_: int, col: Color) -> void:
+func _badge(on_: CanvasItem, at: Vector2, s: String, size_: int, col: Color) -> void:
 	var w: float = maxf(size_ * 1.5, Look.font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size_).x + size_ * 0.9)
-	Look.frame(self, Rect2(at.x - w * 0.5, at.y - size_ * 0.72, w, size_ * 1.44), "plate")
-	Look.text(self, at + Vector2(0, size_ * 0.36), s, size_, col, 1, false)
+	Look.frame(on_, Rect2(at.x - w * 0.5, at.y - size_ * 0.72, w, size_ * 1.44), "plate")
+	Look.text(on_, at + Vector2(0, size_ * 0.36), s, size_, col, 1, false)
+
+
+## what moves with the picture, on its own layer so that the panels need not follow
+func _draw_fly() -> void:
+	if app.sim == null:
+		return
+	var sim: Sim = app.sim
+	if _hurt > 0.0 and not app.menu.prefs.video.calm:
+		_fly.draw_texture_rect(Look.art("vignette"), Rect2(0, 0, 1920, 1080), false, Color(0.75, 0.03, 0.02, _hurt * 0.9))
+	for n: Array in _numbers:
+		var p: Vector2 = world.camera.unproject_position(Vector3(n[0], 1.6 + float(n[3]) * 1.4, n[1]))
+		var grow: int = int(n[5]) + int(10.0 * maxf(0.0, 1.0 - float(n[3]) / 0.12))
+		Look.heading(_fly, p, n[2], grow, Color(n[4], 1.0 - float(n[3]) / 0.7 * 0.7))
+
+	if app.online != null:
+		_friends(sim, _fly)
+	_lantern_arrow(sim, _fly)
 
 
 func _draw() -> void:
@@ -215,16 +277,6 @@ func _draw() -> void:
 		return
 	var sim: Sim = app.sim
 	var touch: bool = app.touch.enabled
-	if _hurt > 0.0 and not app.menu.prefs.video.calm:
-		draw_texture_rect(Look.art("vignette"), Rect2(0, 0, 1920, 1080), false, Color(0.75, 0.03, 0.02, _hurt * 0.9))
-	for n: Array in _numbers:
-		var p: Vector2 = world.camera.unproject_position(Vector3(n[0], 1.6 + float(n[3]) * 1.4, n[1]))
-		var grow: int = int(n[5]) + int(10.0 * maxf(0.0, 1.0 - float(n[3]) / 0.12))
-		Look.heading(self, p, n[2], grow, Color(n[4], 1.0 - float(n[3]) / 0.7 * 0.7))
-
-	if app.online != null:
-		_friends(sim)
-	_lantern_arrow(sim)
 	_top(sim, touch)
 	_map(sim, touch)
 	if touch:
@@ -252,6 +304,26 @@ func _draw() -> void:
 		Look.text(self, Vector2(960, 374 if touch else 766), _tip[2 if touch else int(pad)], 34, Color(Look.GOLD, clampf(5.0 - _tip_age, 0.0, 1.0)), 1)
 	if app.replay != null:
 		Look.heading(self, Vector2(1890, 370) if touch else Vector2(34, 60), "REPLAY", 38, Look.GOLD, 2 if touch else 0)
+
+
+## drawn over the panels, every time: the balls, and the labels that lie on them
+func _draw_orbs() -> void:
+	if app.sim == null:
+		return
+	var sim: Sim = app.sim
+	if app.touch.enabled:
+		_life(_orbs, sim, Vector2(116, 122), 96.0, 30)
+		return
+	var lx := 960.0 - 116.0 * 2.5 + 6.0 - 158.0
+	var rx := 960.0 - 116.0 * 2.5 + 6.0 + 116.0 * 5.0 + 146.0
+	_life(_orbs, sim, Vector2(lx, 960), 114.0, 32)
+	var teas := float(sim.h.teas) / maxf(1.0, float(sim.max_teas()))
+	Look.orb(_orbs, Vector2(rx, 960), 114.0, teas, "orb_green", _time + 2.0)
+	Look.round_icon(_orbs, Vector2(rx, 944), 36.0, "a_tea")
+	_orbs.draw_arc(Vector2(rx, 944), 37.0, 0.0, TAU, 40, Look.LINE, 3.0, true)
+	Look.heading(_orbs, Vector2(rx, 1012), "%d" % sim.h.teas, 40, Look.TEXT)
+	_badge(_orbs, Vector2(rx, 842), "Cross up" if pad else "Q", 24, Look.ACCENT)
+	_badge(_orbs, Vector2(lx, 842), "Level %d" % sim.h.level, 28, Look.GOLD)
 
 
 func _goal(sim: Sim) -> String:
@@ -320,12 +392,12 @@ func _xp(sim: Sim) -> float:
 	return clampf(float(sim.h.xp) / sim.xp_needed(), 0.0, 1.0)
 
 
-func _life(sim: Sim, at: Vector2, r: float, size_: int) -> void:
+func _life(on_: CanvasItem, sim: Sim, at: Vector2, r: float, size_: int) -> void:
 	var part: float = sim.h.hp / sim.h.max_hp
 	if part < 0.35 and not sim.h.dead and not app.menu.prefs.video.calm:   # the ring beats when life runs low
-		draw_circle(at, r + 2.0 + sin(_time * 6.0) * 5.0, Color(Look.DANGER, 0.35), true, -1.0, true)
-	Look.orb(self, at, r, part, "orb_red", _time)
-	Look.text(self, at + Vector2(0, size_ * 0.36), "%d / %d" % [ceili(sim.h.hp), int(sim.h.max_hp)], size_, Look.TEXT, 1)
+		on_.draw_circle(at, r + 2.0 + sin(_time * 6.0) * 5.0, Color(Look.DANGER, 0.35), true, -1.0, true)
+	Look.orb(on_, at, r, part, "orb_red", _time)
+	Look.text(on_, at + Vector2(0, size_ * 0.36), "%d / %d" % [ceili(sim.h.hp), int(sim.h.max_hp)], size_, Look.TEXT, 1)
 
 
 ## on a phone the thumbs cover the bottom: life, level and gold sit top left, the skills are the touch buttons
@@ -336,7 +408,6 @@ func _status_touch(sim: Sim) -> void:
 	var w := Look.text(self, Vector2(268, 181), "%d" % sim.h.gold, 34, Look.GOLD)
 	if not sim.h.bag.is_empty():
 		Look.text(self, Vector2(268 + w + 32, 181), "Bag %d" % sim.h.bag.size(), 32, Look.TEXT)
-	_life(sim, Vector2(116, 122), 96.0, 30)
 
 
 ## the bar at the bottom: life in the left orb, the skills, tea in the right orb
@@ -367,18 +438,9 @@ func _status(sim: Sim) -> void:
 		draw_texture_rect(Look.art("slot"), r, false)
 		if wait > 0.0:
 			Look.heading(self, at + Vector2(0, 12), "%.1f" % left[i], 36, Look.TEXT)
-		_badge(Vector2(at.x, r.position.y - 4), keys[i], 24, Look.ACCENT)
+		_badge(self, Vector2(at.x, r.position.y - 4), keys[i], 24, Look.ACCENT)
 		Look.text(self, Vector2(at.x, r.end.y - 9), names[i], 22, Look.TEXT if wait <= 0.0 else Look.MUTED, 1)
 	_bar(Rect2(x - 4, 1064, step * 5.0 - 4, 14), _xp(sim), Color("c8902e"))
-
-	_life(sim, Vector2(lx, 960), 114.0, 32)
-	var teas := float(sim.h.teas) / maxf(1.0, float(sim.max_teas()))
-	Look.orb(self, Vector2(rx, 960), 114.0, teas, "orb_green", _time + 2.0)
-	Look.round_icon(self, Vector2(rx, 944), 36.0, "a_tea")
-	draw_arc(Vector2(rx, 944), 37.0, 0.0, TAU, 40, Look.LINE, 3.0, true)
-	Look.heading(self, Vector2(rx, 1012), "%d" % sim.h.teas, 40, Look.TEXT)
-	_badge(Vector2(rx, 842), "Cross up" if pad else "Q", 24, Look.ACCENT)
-	_badge(Vector2(lx, 842), "Level %d" % sim.h.level, 28, Look.GOLD)
 
 	var gx := rx + 262.0
 	draw_texture_rect(Look.icon("i_gold"), Rect2(gx, 1018, 48, 48), false)

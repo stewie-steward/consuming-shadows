@@ -1,6 +1,6 @@
 extends Node
 ## The play hub opens a match with ?mp=<id> (program: --mp=<id>); --mp-robot=<seconds> lets it play itself.
-## Start. Without options the game opens. For tests: --selftest=N, --coop=N, --play=input|demo, --shots=folder, --touch, --demo (asset sheet), --demo=scene, --theme=samurai|retro
+## Start. Without options the game opens. For tests: --selftest=N, --coop=N, --play=input|demo, --shots=folder, --touch, --demo (asset sheet), --demo=scene, --theme=samurai|retro|retro2
 const App := preload("res://view/app.gd")
 const Net := preload("res://net/net.gd")
 const Robot := preload("res://tests/robot.gd")

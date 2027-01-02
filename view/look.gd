@@ -46,6 +46,15 @@ static func icon(name_: String) -> Texture2D:
 	return _icons[name_]
 
 
+## the painted picture of a piece of gear, by the name the rules give it
+static func item(name_: String) -> Texture2D:
+	var key := "item/" + name_
+	if not _icons.has(key):
+		var path := "res://art/items/%s.webp" % name_
+		_icons[key] = load(path) if ResourceLoader.exists(path) else icon(name_)
+	return _icons[key]
+
+
 ## a picture of the interface from art/ui
 static func art(name_: String) -> Texture2D:
 	if not _art.has(name_):

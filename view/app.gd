@@ -4,10 +4,10 @@ const Sim := preload("res://rules/sim.gd")
 const Loot := preload("res://rules/loot.gd")
 const Skills := preload("res://rules/skills.gd")
 const Map := preload("res://rules/map.gd")
-const Look := preload("res://view/look.gd")
+const Lacquer := preload("res://view/look.gd")
 const World := preload("res://view/world.gd")
 const Painted := preload("res://view/painted.gd")
-const THEMES := {"samurai": "FUTURE SAMURAI", "retro": "RETRO"}
+const THEMES := {"samurai": "FUTURE SAMURAI", "retro": "RETRO", "retro2": "RETRO 2"}
 const Hud := preload("res://view/hud.gd")
 const Touch := preload("res://view/touch.gd")
 const Controls := preload("res://view/controls.gd")
@@ -18,6 +18,13 @@ const Sheet := preload("res://assetsheet/sheet.gd")
 const Online := preload("res://view/online.gd")
 const Assets := preload("res://view/assets.gd")
 const Code := preload("res://view/code.gd")
+const MenuStyle := preload("res://menu/style.gd")
+## "Retro 2" is the first painted look: frozen copies of world, interface and colours in view/retro2
+const Painted2 := preload("res://view/retro2/painted.gd")
+const Hud2 := preload("res://view/retro2/hud.gd")
+const Touch2 := preload("res://view/retro2/touch.gd")
+const Look2 := preload("res://view/retro2/look.gd")
+const Pages := preload("res://view/pages.gd")
 const CLASSES := ["SAMURAI", "ARCHER"]
 const SLIDERS := [["speed", "Game speed", 0.6, 1.4], ["hit", "Your damage", 0.5, 2.0], ["hurt", "Enemy damage", 0.3, 2.0], ["foe", "Enemy speed", 0.6, 1.5]]
 
@@ -26,9 +33,12 @@ class Settings:
 
 var cfg := Settings.new()
 var snd := Sounds.new()
-var world: World
-var hud := Hud.new()
-var touch := Touch.new()
+var world: Node3D
+var hud: Control = Hud.new()
+var touch: Control = Touch.new()
+var look: GDScript = Lacquer              ## colours, letters and frames of the look that is on
+var old := false                         ## "Retro 2" is on
+var _plain_font := ThemeDB.fallback_font
 var controls := Controls.new()
 var sim: Sim
 var menu := Menu.new()                    ## the shared menu of the family (menu/)
@@ -53,6 +63,7 @@ var _sheet_node: Sheet
 var _art_sam: Texture2D
 var _art_yum: Texture2D
 var keep := true                         ## tests do not touch the files
+var new_pages := true                     ## view/pages.gd; off in Retro 2, which shows the plain pages below
 var match_id := ""                       ## a match of the play hub
 var robot := 0.0                         ## tests: seconds this program plays a match by itself
 var online: Online
@@ -72,13 +83,15 @@ var _web := OS.has_feature("web")
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	Look.setup()
+	Lacquer.setup()
+	Look2.setup(_plain_font)
 	if keep:
 		_load_settings()
 	if demo_theme != "" and THEMES.has(demo_theme):
 		cfg.v.theme = demo_theme
 	tune.speed = float(cfg.v.speed)
 	add_child(snd)
+	_wear()
 	_make_world()
 	add_child(_layer)
 	hud.app = self
@@ -88,7 +101,6 @@ func _ready() -> void:
 	controls.app = self
 	controls.touch = touch
 	add_child(controls)
-	_make_theme()
 	_art_sam = load("res://art/sam_idle.webp")
 	_art_yum = load("res://art/yum_idle.webp")
 	menu.game = _entries()
@@ -105,7 +117,7 @@ func _ready() -> void:
 	if not keep:
 		menu.board.list.clear()
 	menu.apply_prefs()
-	DisplayServer.window_set_title(Look.TITLE)
+	DisplayServer.window_set_title(look.TITLE)
 	if demo == "scene":
 		_demo_scene()
 	elif demo != "":
@@ -125,8 +137,8 @@ func _ready() -> void:
 
 func _entries() -> Dictionary:
 	return {
-		"title": Array(Look.TITLE.to_upper().split(" ")),
-		"version": Look.VERSION,
+		"title": Array(look.TITLE.to_upper().split(" ")),
+		"version": look.VERSION,
 		"art": _art,
 		"multiplayer": true,
 		"in_match": func() -> bool: return sim != null,
@@ -163,7 +175,7 @@ func _art(ci: CanvasItem, on: String) -> void:
 			var h: float = a[2]
 			ci.draw_texture_rect(tex, Rect2(a[1], 1040.0 - h, h * tex.get_width() / tex.get_height(), h), false)
 	elif on == "tuning":
-		Look.text(ci, Vector2(960, 214), _tuning_text(), 24, Look.GOLD, 1)
+		look.text(ci, Vector2(960, 214), _tuning_text(), 24, look.GOLD, 1)
 
 
 func show_main(focus := 0) -> void:
@@ -202,7 +214,7 @@ func _play_rows(_menu: Menu) -> Callable:
 	var n := menu.items.size()
 	menu.choice("HERO", ["SAMURAI", "ARCHER"], _hero_pick, func() -> void: _hero_pick = menu.items[n].index, [
 		"Katana, close in: block, dash and whirl.", "Long bow, far off: volley, arrow rain and snare."])
-	menu.label("A new run begins at province 1. CONTINUE in the main menu goes on with the saved one.", Look.MUTED)
+	menu.label("A new run begins at province 1. CONTINUE in the main menu goes on with the saved one.", look.MUTED)
 	return func() -> void:
 		if held or not saved_run().is_empty():
 			menu.confirm("START A NEW RUN?", "The saved run is lost.", func() -> void: new_run(_hero_pick), show_main)
@@ -247,7 +259,10 @@ func _general_rows(_menu: Menu) -> void:
 
 
 func show_pause_page() -> void:
-	menu.show_pause()
+	if new_pages:
+		Pages.pause(self)
+	else:
+		menu.show_pause()
 
 
 func _controls() -> Array:
@@ -282,7 +297,7 @@ func _check_code(text: String) -> Dictionary:
 			return {"err": "NOTHING TO PASTE"}
 		if text.begins_with(Code.PREFIX):
 			return {"err": "THIS CODE IS BROKEN OR FROM ANOTHER VERSION"}
-		return {"err": "NOT A %s CODE" % Look.TITLE.to_upper()}
+		return {"err": "NOT A %s CODE" % look.TITLE.to_upper()}
 	return {"label": "%s, PROVINCE %d, %d SECONDS" % [CLASSES[r.cls], r.depth, maxi(1, roundi(r.count * Sim.DT))]}
 
 
@@ -304,7 +319,7 @@ func watch(r: Code.Record) -> void:
 	_close()
 	world.start(sim)
 	hud.start()
-	hud.say("REPLAY  -  tap or press a key to leave", Look.GOLD)
+	hud.say("REPLAY  -  tap or press a key to leave", look.GOLD)
 	controls.clear()
 	touch.release()
 	_end_in = 0.0
@@ -320,7 +335,49 @@ func _end_replay() -> void:
 func _set_theme(i: int) -> void:
 	cfg.v.theme = THEMES.keys()[i]
 	_save_settings()
+	_wear()
 	_make_world()
+
+
+## colours, letters, head-up display and touch controls of the chosen theme
+func _wear() -> void:
+	old = cfg.v.theme == "retro2"
+	new_pages = not old                   # Retro 2 keeps its plain pages
+	look = Look2 if old else Lacquer
+	# the shared menu writes with the engine's font, which the newer look replaces
+	ThemeDB.fallback_font = _plain_font if old else Lacquer.font
+	MenuStyle.font().base_font = ThemeDB.fallback_font
+	_make_theme()
+	var hud_kind: GDScript = Hud2 if old else Hud
+	if hud.get_script() != hud_kind:
+		var next: Control = hud_kind.new()
+		if hud.is_inside_tree():
+			next.app = self
+			for k in ["pad", "_seen", "_seen_tex", "_seen_at", "_age", "_told"]:   # the explored map stays
+				next.set(k, hud.get(k))
+		_swap(hud, next)
+		hud = next
+	var touch_kind: GDScript = Touch2 if old else Touch
+	if touch.get_script() != touch_kind:
+		var next: Control = touch_kind.new()
+		next.app = self
+		next.enabled = touch.enabled
+		next.forced = touch.forced
+		_swap(touch, next)
+		touch = next
+		controls.touch = next
+
+
+## `next` takes the place of `node` in the picture
+func _swap(node: Control, next: Control) -> void:
+	if not node.is_inside_tree():
+		node.free()
+		return
+	var at := node.get_index()
+	node.get_parent().add_child(next)
+	next.get_parent().move_child(next, at)
+	node.get_parent().remove_child(node)
+	node.queue_free()
 
 
 ## the theme changes what is shown, never the rules
@@ -328,7 +385,7 @@ func _make_world() -> void:
 	if world != null:
 		world.queue_free()
 		remove_child(world)
-	world = Painted.new() if cfg.v.theme == "samurai" else World.new()
+	world = Painted2.new() if old else (Painted.new() if cfg.v.theme == "samurai" else World.new())
 	add_child(world)
 	move_child(world, 0)
 	hud.world = world
@@ -462,7 +519,7 @@ func _finished() -> void:
 	var plain := is_equal_approx(factor, 1.0)
 	menu.board.list = menu.board.list.filter(func(e: Dictionary) -> bool: return int(e.get("run", -1)) != _run_id)
 	menu.board.add({"name": Menu.Board.player_name(), "score": roundi((sim.depth * 1000 + sim.h.kills * 2) * factor), "t": roundi(sim.tick * Sim.DT),
-		"diff": "normal" if plain else "tuned", "won": true, "run": _run_id, "hero": CLASSES[sim.h.cls], "province": sim.depth, "code": _replay_code, "v": Look.VERSION})
+		"diff": "normal" if plain else "tuned", "won": true, "run": _run_id, "hero": CLASSES[sim.h.cls], "province": sim.depth, "code": _replay_code, "v": look.VERSION})
 
 
 func _show_events() -> void:
@@ -516,8 +573,11 @@ func trade() -> void:
 func show_skills() -> void:
 	if sim == null:
 		return
+	if new_pages:
+		Pages.skills(self)
+		return
 	var p := sim.points()
-	var box := _open("skills", "SKILLS  -  level %d, %d point%s" % [sim.h.level, p, "" if p == 1 else "s"], 1776.0, 0.9)
+	var box := _open("skills", "SKILLS  -  level %d, %d point%s" % [sim.h.level, p, "" if p == 1 else "s"], 1800.0 if old else 1776.0, 0.94 if old else 0.9)
 	get_tree().paused = online == null
 	var cols := HBoxContainer.new()
 	cols.add_theme_constant_override("separation", 18)
@@ -525,10 +585,10 @@ func show_skills() -> void:
 	var lists: Array[VBoxContainer] = []
 	for i in 3:
 		var v := VBoxContainer.new()
-		v.custom_minimum_size.x = 580
+		v.custom_minimum_size.x = 588 if old else 580
 		v.add_theme_constant_override("separation", 10)
 		cols.add_child(v)
-		_label(v, Skills.BRANCHES[sim.h.cls][i], 34, Look.GOLD)
+		_label(v, Skills.BRANCHES[sim.h.cls][i], 34, look.GOLD)
 		lists.append(v)
 	var all := Skills.of(sim.h.cls)
 	all.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.row < b.row)
@@ -541,16 +601,18 @@ func show_skills() -> void:
 		var b := _button(lists[s.col], "%s   %d/%d\n%s" % [s.name, have, s.max, line], func() -> void: _act("learn", id, show_skills))
 		b.custom_minimum_size.y = 118
 		b.add_theme_font_size_override("font_size", 25)
-		b.icon = Look.icon("s_" + id)
+		b.icon = look.icon("s_" + id)
 		b.expand_icon = true
 		b.add_theme_constant_override("icon_max_width", 88)
 		b.disabled = p <= 0 or not open or have >= int(s.max)
-		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART   # a long line must not widen its column
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		if not old:
+			b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART   # a long line must not widen its column
+			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		if have > 0:
-			b.add_theme_stylebox_override("normal", Look.box("button_have"))
-			b.add_theme_stylebox_override("disabled", Look.box("button_have"))
-			b.add_theme_color_override("font_disabled_color", Look.TEXT)
+			if not old:
+				b.add_theme_stylebox_override("normal", look.box("button_have"))
+			b.add_theme_stylebox_override("disabled", look.box("button_have"))
+			b.add_theme_color_override("font_disabled_color", look.TEXT)
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_child(row)
@@ -561,9 +623,12 @@ func show_skills() -> void:
 func show_shop() -> void:
 	if sim == null or not sim.has_trader:
 		return
+	if new_pages:
+		Pages.shop(self)
+		return
 	var box := _open("shop", "THE TRADER  -  %d GOLD" % sim.h.gold, 1500.0, 0.92)
 	get_tree().paused = online == null
-	_label(box, "\"You came back out of the Void? Then you can pay.\"", 26, Look.MUTED)
+	_label(box, "\"You came back out of the Void? Then you can pay.\"", 26, look.MUTED)
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size.y = 500
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -578,7 +643,7 @@ func show_shop() -> void:
 		var worn := ""
 		if sim.h.gear.has(it.slot):
 			worn = "     now: %s" % Loot.describe(sim.h.gear[it.slot])
-		var l := _label(line, "%s  [%s %s]\n%s%s" % [it.name, Loot.RANKS[it.rank], it.slot, Loot.describe(it), worn], 24, Look.RANK_COLORS[it.rank])
+		var l := _label(line, "%s  [%s %s]\n%s%s" % [it.name, Loot.RANKS[it.rank], it.slot, Loot.describe(it), worn], 24, look.RANK_COLORS[it.rank])
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		var id: int = it.id
@@ -586,7 +651,7 @@ func show_shop() -> void:
 		b.custom_minimum_size.x = 260
 		b.disabled = sim.h.gold < Loot.price(it)
 	if sim.h.shop.is_empty():
-		_label(list, "Nothing left on the blanket.", 28, Look.MUTED)
+		_label(list, "Nothing left on the blanket.", 28, look.MUTED)
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_child(row)
@@ -653,7 +718,7 @@ func _save_run() -> void:
 		return
 	var f := FileAccess.open("user://run.sav", FileAccess.WRITE)
 	if f != null:
-		f.store_var({"version": Look.VERSION, "seed": _seed, "cls": sim.h.cls, "depth": sim.depth, "carry": sim.carry()})
+		f.store_var({"version": look.VERSION, "seed": _seed, "cls": sim.h.cls, "depth": sim.depth, "carry": sim.carry()})
 
 
 func saved_run() -> Dictionary:
@@ -661,7 +726,7 @@ func saved_run() -> Dictionary:
 		return {}
 	var f := FileAccess.open("user://run.sav", FileAccess.READ)
 	var v: Variant = f.get_var() if f != null else null
-	if v is Dictionary and v.get("version") in ["0.1", "0.2", "0.3", Look.VERSION]:
+	if v is Dictionary and v.get("version") in ["0.1", "0.2", "0.3", look.VERSION]:
 		return v
 	return {}
 
@@ -680,20 +745,24 @@ func continue_run() -> void:
 # ---------------------------------------------------------------- pages
 
 func _make_theme() -> void:
-	_theme.default_font = Look.font
+	_theme = Theme.new()
+	_theme.default_font = look.font
 	_theme.default_font_size = 40
 	for t in ["Button", "CheckButton"]:
-		_theme.set_stylebox("normal", t, Look.box("button"))
-		_theme.set_stylebox("hover", t, Look.box("button_hover"))
-		_theme.set_stylebox("pressed", t, Look.box("button_pressed"))
-		_theme.set_stylebox("focus", t, Look.box("button_focus"))
-		_theme.set_stylebox("disabled", t, Look.box("button_off"))
-		_theme.set_color("font_color", t, Look.TEXT)
-		_theme.set_color("font_hover_color", t, Color.WHITE)
-		_theme.set_color("font_focus_color", t, Color.WHITE)
-		_theme.set_color("font_disabled_color", t, Color(Look.MUTED, 0.6))
-	_theme.set_color("font_color", "Label", Look.TEXT)
-	_theme.set_color("font_outline_color", "Label", Look.INK)
+		_theme.set_stylebox("normal", t, look.box("button"))
+		_theme.set_stylebox("hover", t, look.box("button_hover"))
+		_theme.set_stylebox("pressed", t, look.box("button_pressed"))
+		_theme.set_stylebox("focus", t, look.box("button_focus"))
+		_theme.set_stylebox("disabled", t, look.box("button_off"))
+		_theme.set_color("font_color", t, look.TEXT)
+		if not old:
+			_theme.set_color("font_hover_color", t, Color.WHITE)
+			_theme.set_color("font_focus_color", t, Color.WHITE)
+			_theme.set_color("font_disabled_color", t, Color(look.MUTED, 0.6))
+	_theme.set_color("font_color", "Label", look.TEXT)
+	if old:
+		return
+	_theme.set_color("font_outline_color", "Label", look.INK)
 	_theme.set_constant("outline_size", "Label", 4)
 
 
@@ -712,27 +781,31 @@ func _open(name_: String, title: String, width := 700.0, dim := 0.72) -> VBoxCon
 	touch.release()
 	controls.clear()
 	_sheet = ColorRect.new()
-	_sheet.color = Color(Look.BG2, dim)
+	_sheet.color = Color(look.BG2, dim)
 	_sheet.size = Vector2(1920, 1080)
 	_sheet.theme = _theme
 	_layer.add_child(_sheet)
 	var center := CenterContainer.new()
 	center.size = Vector2(1920, 1080)
 	_sheet.add_child(center)
-	var panel := PanelContainer.new()          # every page lies on a lacquer board
-	panel.add_theme_stylebox_override("panel", Look.box("panel"))
-	center.add_child(panel)
 	var box := VBoxContainer.new()
 	box.custom_minimum_size.x = width
 	box.add_theme_constant_override("separation", 14)
+	if old:
+		center.add_child(box)
+		_label(box, title, 68, look.ACCENT)
+		return box
+	var panel := PanelContainer.new()          # every page lies on a lacquer board
+	panel.add_theme_stylebox_override("panel", look.box("panel"))
+	center.add_child(panel)
 	panel.add_child(box)
-	var head := _label(box, title, 64, Look.ACCENT)
-	head.add_theme_font_override("font", Look.title_font)
+	var head := _label(box, title, 64, look.ACCENT)
+	head.add_theme_font_override("font", look.title_font)
 	head.add_theme_constant_override("outline_size", 10)
 	return box
 
 
-func _label(box: Container, text: String, size := 30, col := Look.TEXT) -> Label:
+func _label(box: Container, text: String, size := 30, col: Color = look.TEXT) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -770,7 +843,7 @@ func pause() -> void:
 	get_tree().paused = online == null
 	touch.release()
 	controls.clear()
-	menu.show_pause()
+	show_pause_page()
 
 
 func _tuning_text() -> String:
@@ -783,9 +856,11 @@ func show_tuning(back := Callable()) -> void:
 	if not back.is_valid():
 		back = show_main
 		if page == "pause":
-			back = menu.show_pause
+			back = show_pause_page
 		elif sim != null and not away:
 			back = resume
+	if _page == "pause":                   # our own pause page lies above the shared menu
+		_close()
 	if sim != null:
 		get_tree().paused = online == null
 	var cols := 2 if menu.big() else 1
@@ -801,16 +876,19 @@ func show_tuning(back := Callable()) -> void:
 	menu.add(Row.BUTTON, "COPY THE VALUES AS TEXT", func() -> void:
 		DisplayServer.clipboard_set(_tuning_text())
 		menu.say("COPIED"))
-	menu.add(Row.BUTTON, "DONE", back, "", Look.OK)
+	menu.add(Row.BUTTON, "DONE", back, "", look.OK)
 	menu.ready_page(0)
 
 
 func show_bag() -> void:
 	if sim == null:
 		return
+	if new_pages:
+		Pages.bag(self)
+		return
 	var box := _open("bag", "BAG  -  %d GOLD" % sim.h.gold, 1500.0, 0.92)
 	get_tree().paused = online == null
-	_label(box, "You wear" if not sim.h.gear.is_empty() else "You wear nothing yet", 24, Look.MUTED)
+	_label(box, "You wear" if not sim.h.gear.is_empty() else "You wear nothing yet", 24, look.MUTED)
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 20)
@@ -822,7 +900,7 @@ func show_bag() -> void:
 			cell.custom_minimum_size.x = 730
 			grid.add_child(cell)
 			_item_picture(cell, it, 72)
-			var w := _label(cell, "%s\n%s" % [it.name, Loot.describe(it)], 22, Look.RANK_COLORS[it.rank])
+			var w := _label(cell, "%s\n%s" % [it.name, Loot.describe(it)], 20 if old else 22, look.RANK_COLORS[it.rank])
 			w.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			w.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	var scroll := ScrollContainer.new()
@@ -838,7 +916,7 @@ func show_bag() -> void:
 		var line := HBoxContainer.new()
 		list.add_child(line)
 		_item_picture(line, it, 92)
-		var l := _label(line, "%s  [%s %s]\n%s" % [it.name, Loot.RANKS[it.rank], it.slot, Loot.describe(it)], 24, Look.RANK_COLORS[it.rank])
+		var l := _label(line, "%s  [%s %s]\n%s" % [it.name, Loot.RANKS[it.rank], it.slot, Loot.describe(it)], 24, look.RANK_COLORS[it.rank])
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		var id: int = it.id
@@ -846,7 +924,7 @@ func show_bag() -> void:
 			_button(line, "WEAR", func() -> void: _bag_action("equip", id)).custom_minimum_size.x = 190
 		_button(line, "SELL %d" % Loot.value(it), func() -> void: _bag_action("sell", id)).custom_minimum_size.x = 220
 	if items.is_empty():
-		_label(list, "The bag is empty. Gear you find lands here.", 28, Look.MUTED)
+		_label(list, "The bag is empty. Gear you find lands here.", 28, look.MUTED)
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_child(row)
@@ -858,17 +936,20 @@ func show_bag() -> void:
 func _item_picture(box: Container, it: Dictionary, side: int) -> void:
 	var frame := PanelContainer.new()
 	var style := StyleBoxFlat.new()
-	style.bg_color = Look.BG1
-	style.border_color = Look.RANK_COLORS[int(it.rank)].darkened(0.15)
+	style.bg_color = look.BG1
+	style.border_color = look.RANK_COLORS[int(it.rank)].darkened(0.15)
 	style.set_border_width_all(3)
 	style.set_corner_radius_all(10)
-	style.shadow_color = Color(Look.RANK_COLORS[int(it.rank)], 0.25)
+	style.shadow_color = Color(look.RANK_COLORS[int(it.rank)], 0.25)
 	style.shadow_size = 6
 	style.set_content_margin_all(6)
+	if old:
+		style = Look2.flat(look.BG1, look.RANK_COLORS[int(it.rank)], 3)
+		style.set_content_margin_all(4)
 	frame.add_theme_stylebox_override("panel", style)
 	frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var picture := TextureRect.new()
-	picture.texture = Look.icon(Loot.icon(it))
+	picture.texture = look.icon(Loot.icon(it))
 	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	picture.custom_minimum_size = Vector2(side, side)
@@ -877,7 +958,10 @@ func _item_picture(box: Container, it: Dictionary, side: int) -> void:
 
 
 func show_cleared() -> void:
-	var box := _open("cleared", "THE LANTERN BURNS", 900.0)
+	if new_pages:
+		Pages.cleared(self)
+		return
+	var box := _open("cleared", "THE LANTERN BURNS", 700.0 if old else 900.0)
 	_label(box, "Province %d is yours again.\n%d Unlit cut down, %d gold." % [sim.depth, sim.h.kills, sim.h.gold], 32)
 	if menu.cloud.available:
 		_shared_line(box)
@@ -912,7 +996,7 @@ func province() -> void:
 	controls.clear()
 	touch.release()
 	if sim.depth > 1 or sim.tries > 0:
-		hud.say("Province %d" % sim.depth, Look.GOLD)
+		hud.say("Province %d" % sim.depth, look.GOLD)
 
 
 ## a match: a wish of this player has come back, the open page shows the new state
@@ -954,6 +1038,9 @@ func show_rest() -> void:
 
 
 func show_death() -> void:
+	if new_pages:
+		Pages.death(self)
+		return
 	var box := _open("death", "THE DARK TAKES YOU", 1000.0)
 	var lost := sim.h.gold / 5
 	_label(box, "You wake at the last lantern. %d gold is gone, your gear stays." % lost, 30)
@@ -989,7 +1076,7 @@ func show_sheet(back: Callable) -> void:
 		if i == 1 and plain.is_empty():
 			plain.append_array(Assets.retro(sheet))
 			plain.append_array(painted.filter(func(e: Dictionary) -> bool: return not e.group in Assets.FIGURES and e.group != "GROUND"))
-		sheet.entries = plain if i == 1 else painted
+		sheet.entries = plain if i == 1 else (Assets.first(painted) if i == 2 else painted)
 		sheet.ground = Assets.retro_ground if i == 1 else Assets.ground
 	sheet.theme = THEMES.keys().find(demo_theme if demo_theme != "" else cfg.v.theme)
 	sheet.set_theme.call(sheet.theme)
@@ -1062,8 +1149,13 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_ESCAPE, KEY_P:
 				if page == "":
 					pause()
-				elif _page in ["bag", "skills", "shop"] and not sim.lit:
-					_close()
+				elif _page in ["bag", "skills", "shop"]:
+					if new_pages:
+						Pages.back(self)
+					elif not sim.lit:
+						_close()
+				elif _page == "pause":
+					resume()
 				elif page == "pause":
 					menu.back()
 			KEY_I, KEY_B:
@@ -1081,17 +1173,42 @@ func _unhandled_input(e: InputEvent) -> void:
 				menu.prefs.save()
 				menu.apply_prefs()
 	elif e is InputEventJoypadButton and e.pressed:
-		if e.button_index == JOY_BUTTON_START:
+		if new_pages and _page == "" and menu.page != "" and sim != null and not away and e.button_index in [JOY_BUTTON_A, JOY_BUTTON_B, JOY_BUTTON_START]:
+			_pad_in_settings(e.button_index)       # settings opened from the pause page: the pad must get out again
+			get_viewport().set_input_as_handled()
+		elif e.button_index == JOY_BUTTON_START:
 			if page == "":
 				pause()
+			elif _page == "pause":
+				resume()
 			elif page == "pause":
 				menu.back()
+		elif e.button_index == JOY_BUTTON_A and new_pages and _page != "" and menu.page == "":
+			Pages.accept(self)
+			get_viewport().set_input_as_handled()
+		elif e.button_index == JOY_BUTTON_B and new_pages and _page in ["bag", "skills", "shop"]:
+			Pages.back(self)
+			get_viewport().set_input_as_handled()
+		elif e.button_index == JOY_BUTTON_B and _page == "pause":
+			resume()
 		elif e.button_index == JOY_BUTTON_BACK and playing():
 			show_bag()
 		elif e.button_index == JOY_BUTTON_DPAD_LEFT and playing():
 			show_skills()
 		elif e.button_index == JOY_BUTTON_DPAD_DOWN and playing():
 			trade()
+
+
+## the shared menu reads "ui_accept" and "ui_cancel", which the input map gives to keys only
+func _pad_in_settings(button: JoyButton) -> void:
+	if button != JOY_BUTTON_A:
+		menu.back()
+		return
+	for down in [true, false]:
+		var press := InputEventAction.new()
+		press.action = "ui_accept"
+		press.pressed = down
+		Input.parse_input_event(press)
 
 
 func _notification(what: int) -> void:

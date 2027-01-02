@@ -148,6 +148,9 @@ func _draw() -> void:
 		var wait := Look.wait_part("%d/%d" % [sim.h.cls, SLOTS[n]], left[n]) if SLOTS.has(n) else 0.0
 		var picture := "a_" + str({"alt": "block" if sim.h.cls == 0 else "volley", "skill1": "dash" if sim.h.cls == 0 else "rain", "skill2": "whirl" if sim.h.cls == 0 else "snare", "attack": "attack_sam" if sim.h.cls == 0 else "attack_yum"}.get(n, n))
 		draw_circle(at + Vector2(0, 5), r, Color(0, 0, 0, 0.4), true, -1.0, true)
+		if on:                                 # a held button glows round the thumb that covers it
+			draw_circle(at, r + 18.0, Color(1.0, 0.66, 0.2, 0.28), true, -1.0, true)
+			draw_arc(at, r + 10.0, 0.0, TAU, 64, Color(1.0, 0.85, 0.5, 0.95), 7.0, true)
 		if n == "pause":
 			Look.disc(self, at, r - 6.0, Look.art("orb_empty"), Color(1.3, 1.2, 1.1))
 		else:

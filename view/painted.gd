@@ -271,6 +271,7 @@ void fragment() {
 
 var _info: Dictionary
 var _figures := Figures.new()
+var _merchant: Sprite3D
 var _tex := {}
 var _shaders := {}
 static var _globals := false
@@ -282,12 +283,15 @@ var _gaps := PackedInt32Array()          ## see _fronts
 var _inside := {}                        ## cells under the things that stand in rooms
 var _figure: Sprite3D
 var _pool: Array[Sprite3D] = []
+var _of := {}             ## creature id -> its sprite: a death does not move everyone else to another one
+var _idle: Array[Sprite3D] = []
 var _shadows: MultiMeshInstance3D
 var _disc_mesh: PlaneMesh
 var _disc_mat: StandardMaterial3D
 var _brush_tex: ImageTexture
 var _lantern_card: Sprite3D
 var _attack := 0.0
+var _beat := 0
 var _away := false
 var _left := false
 
@@ -300,13 +304,12 @@ func _ready() -> void:
 	super._ready()
 	sun.rotation_degrees = Vector3(-50, -35, 0)        # upper left front, as the painted shadows fall
 	_info = JSON.parse_string(FileAccess.get_file_as_string("res://art/sprites.json"))
-	for n: String in _info:
-		_tex[n] = load("res://art/%s.webp" % n)
 	for i in POOL:
-		var s := _sprite()
+		var s := _creature()
 		s.visible = false
 		_pool.append(s)
 		add_child(s)
+	_idle = _pool.duplicate()
 	var disc := PlaneMesh.new()
 	disc.size = Vector2(2, 2)
 	var shade := GradientTexture2D.new()
@@ -323,6 +326,8 @@ func _ready() -> void:
 	m.albedo_texture = shade
 	m.vertex_color_use_as_albedo = true
 	_shadows = _multi(disc, m, POOL + 4, true)
+	for i in POOL + 4:                 # all alike: set once, not with every drawn picture
+		_shadows.multimesh.set_instance_color(i, Color.WHITE)
 	_disc_mesh = disc
 	_disc_mat = m
 	for c in _lantern.get_children():
@@ -338,6 +343,7 @@ func _ready() -> void:
 		c.queue_free()
 	var merchant := _sprite()
 	_show(merchant, "trader", 2.4, false)
+	_merchant = merchant
 	_trader.add_child(merchant)
 
 
@@ -365,6 +371,15 @@ func _material(code: String, tex: Texture2D = null) -> ShaderMaterial:
 	return m
 
 
+## a sprite for a creature or its body. On phones it keeps the soft shadow at its feet and drops the
+## thrown one: half the cards to sort and draw in a crowd
+func _creature() -> Sprite3D:
+	var s := _sprite()
+	if DisplayServer.is_touchscreen_available():
+		(s.get_child(0) as Node3D).visible = false
+	return s
+
+
 ## a standing figure; its first child is its shadow
 func _sprite() -> Sprite3D:
 	var s := _plain_sprite()
@@ -382,21 +397,33 @@ func _plain_sprite() -> Sprite3D:
 	return s
 
 
+## a still picture, loaded when first shown: a land only holds what it uses in video memory
+func _pic(name_: String) -> Texture2D:
+	if not _tex.has(name_):
+		_tex[name_] = load("res://art/%s.webp" % name_)
+	return _tex[name_]
+
+
 ## puts a picture on a sprite with its feet on the node's place
 func _show(s: Sprite3D, name_: String, tall: float, flip: bool, ref := "") -> void:
 	Figures.still(s)
 	var v: Array = _info[name_]
 	for part: Sprite3D in [s, s.get_child(0)]:
-		part.texture = _tex[name_]
+		part.texture = _pic(name_)
 		part.pixel_size = tall / float(_info[name_ if ref == "" else ref][1])
 		part.flip_h = flip
 		part.offset = Vector2(-(float(v[0]) - float(v[2])) if flip else -float(v[2]), -float(v[1]) * 0.03)
 		var m: ShaderMaterial = part.material_override
-		m.set_shader_parameter("tex", _tex[name_])
+		m.set_shader_parameter("tex", _pic(name_))
 	(s.material_override as ShaderMaterial).set_shader_parameter("mirrored", -1.0 if flip else 1.0)
 
 
+## writing a material value costs, also when it stays the same: a crowd mostly keeps its colours
 func _tint(s: Sprite3D, tint: Color, flash := Color.BLACK) -> void:
+	if s.get_meta("tint", Color.WHITE) == tint and s.get_meta("flash", Color.BLACK) == flash:
+		return
+	s.set_meta("tint", tint)
+	s.set_meta("flash", flash)
 	var m: ShaderMaterial = s.material_override
 	m.set_shader_parameter("tint", Vector3(tint.r, tint.g, tint.b))
 	m.set_shader_parameter("flash", Vector3(flash.r, flash.g, flash.b))
@@ -429,7 +456,7 @@ func _show_friend(f: Friend, a: Sim.Hero) -> void:
 		f.left = true
 	elif a.fx > 0.15:
 		f.left = false
-	f.node.position.y = absf(sin(_time * 11.0 + f.slot)) * 0.1 if a.moving else 0.0
+	f.node.position.y = 0.0
 	_pose(f.figure, a, f.attack, f.away, f.left)
 
 
@@ -445,8 +472,8 @@ func _pose(figure: Sprite3D, a: Sim.Hero, attack: float, back: bool, left: bool)
 		pose = "walk"
 	if _figures.has(who):
 		_figures.hero(figure, who, a, attack, _time, HERO_TALL)
-		_tint(figure, Color(1.4, 1.4, 1.7) if a.safe > 0.0 else (Color(0.45, 0.42, 0.6) if a.dead else Color.WHITE))
-		figure.scale = Vector3(1.15, 0.32, 1.0) if a.dead else Vector3.ONE
+		_tint(figure, Color(1.4, 1.4, 1.7) if a.safe > 0.0 else (Color(0.7, 0.66, 0.85) if a.dead else Color.WHITE))
+		figure.scale = Vector3.ONE
 		return
 	var flip := left
 	if a.whirl > 0.0:
@@ -642,6 +669,19 @@ func _shade(x: int, y: int) -> float:
 
 func _build_level() -> void:
 	_figures.forget()
+	_figures.use("trader")
+	for a in sim.heroes:
+		_figures.use("sam" if a.cls == Sim.SAMURAI else "yum")
+	_of.clear()                          # creature numbers start again
+	_idle = _pool.duplicate()
+	for s in _pool:
+		s.visible = false
+		if s.has_meta("who"):
+			s.remove_meta("who")
+	for m: Sim.Mob in sim.mobs:
+		_figures.use(NAMES[m.kind])
+	_figures.use("creeper")              # these two are also born in the middle of a fight
+	_figures.use("wisp")
 	_floor.multimesh = null
 	_walls.multimesh = null
 	for n in _scenery:
@@ -697,9 +737,9 @@ func _build_level() -> void:
 		var quad := QuadMesh.new()
 		quad.size = Vector2(float(v[0]) / float(v[1]), 1.0)     # one metre tall, the foot at the origin
 		quad.center_offset = Vector3(0, 0.47, 0)
-		var card := _multi(quad, _material(CARD, _tex[kind]), list.size(), false)
+		var card := _multi(quad, _material(CARD, _pic(kind)), list.size(), false)
 		var near := list.filter(_casts)
-		var cast := _multi(quad, _material(CARD_CAST, _tex[kind]), maxi(1, near.size()), false)
+		var cast := _multi(quad, _material(CARD_CAST, _pic(kind)), maxi(1, near.size()), false)
 		for pair: Array in [[card, list], [cast, near]]:
 			var part: MultiMeshInstance3D = pair[0]
 			var of: Array = pair[1]
@@ -941,7 +981,10 @@ func update(dt: float) -> void:
 		_left = false
 	_pose(_figure, sim.h, _attack, _away, _left)
 	_hero.rotation = Vector3.ZERO
-	_hero.position.y = absf(sin(_time * 11.0)) * 0.1 if sim.h.moving else 0.0
+	_hero.position.y = 0.0               # the walk frames carry the bob
+	_figures.corpses(dt)
+	if _merchant != null and is_instance_valid(_merchant) and _figures.has("trader"):
+		_figures.stand(_merchant, "trader", _time, 2.4)
 	RenderingServer.global_shader_parameter_set("cs_hero", Vector3(sim.h.x, 0, sim.h.y))
 	RenderingServer.global_shader_parameter_set("cs_flicker", 1.0 if calm else 0.95 + 0.07 * sin(_time * 9.0) + 0.04 * sin(_time * 23.0))
 	if sim.lit or sim.lantern > 0.5:
@@ -951,23 +994,36 @@ func update(dt: float) -> void:
 
 
 func _draw_mobs() -> void:
-	var used := 0
+	_beat += 1
 	var s := 0
 	_shadows.multimesh.set_instance_transform(s, Transform3D(Basis().scaled(Vector3(0.75, 1, 0.55)), Vector3(sim.h.x, 0.02, sim.h.y)))
-	_shadows.multimesh.set_instance_color(s, Color.WHITE)
 	s += 1
 	for f in _friends:
 		var a := sim.heroes[f.slot]
 		if a.here:
 			_shadows.multimesh.set_instance_transform(s, Transform3D(Basis().scaled(Vector3(0.75, 1, 0.55)), Vector3(a.x, 0.02, a.y)))
-			_shadows.multimesh.set_instance_color(s, Color.WHITE)
 			s += 1
+	var near: Array[Sim.Mob] = []
+	var kept := {}
 	for m in sim.mobs:
-		if used >= POOL or absf(m.x - sim.h.x) > 22.0 or absf(m.y - sim.h.y) > 18.0:
+		if near.size() >= POOL or absf(m.x - sim.h.x) > 22.0 or absf(m.y - sim.h.y) > 18.0:
 			continue
+		near.append(m)
+		var had: Sprite3D = _of.get(m.id)
+		if had != null:
+			kept[m.id] = had
+			_of.erase(m.id)
+	for id: int in _of:                       # dead or out of sight
+		var gone: Sprite3D = _of[id]
+		gone.visible = false
+		_idle.append(gone)
+	_of = kept
+	for m in near:
 		var k := m.kind
-		var sprite := _pool[used]
-		used += 1
+		var sprite: Sprite3D = _of.get(m.id)
+		if sprite == null:
+			sprite = _idle.pop_back()
+			_of[m.id] = sprite
 		var t := _time * (7.0 if m.awake else 2.0) + m.id * 1.7
 		var breathe := sin(t) * 0.07
 		var swell := 1.0
@@ -992,22 +1048,24 @@ func _draw_mobs() -> void:
 			var part := clampf(m.leap / 0.32, 0.0, 1.0)
 			high = part * (1.0 - part) * 5.0
 		if _figures.has(NAMES[k]):
-			var prey: Sim.Hero = sim.heroes[m.prey] if m.prey >= 0 and m.prey < sim.heroes.size() else sim.h
-			_figures.mob(sprite, NAMES[k], m, Vector2(prey.x, prey.y), float(Sim.KINDS[k][5]), _time, tall)
+			# the frames change eleven times a second at most: half the crowd is looked at per drawn
+			# picture, and at once who winds up, is hit or has just been given this sprite
+			if (m.id + _beat) & 1 == 0 or m.wind > 0.0 or m.hurt > 0.0 or int(sprite.get_meta("who", -1)) != m.id:
+				var prey: Sim.Hero = sim.heroes[m.prey] if m.prey >= 0 and m.prey < sim.heroes.size() else sim.h
+				_figures.mob(sprite, NAMES[k], m, Vector2(prey.x, prey.y), float(Sim.KINDS[k][5]), _time, tall)
 			breathe = 0.0
 		else:
 			_show(sprite, NAMES[k], tall, sim.h.x < m.x)
 		_tint(sprite, tint, flash)
-		sprite.scale = Vector3(swell * (1.0 - breathe), swell * (1.0 + breathe), 1.0)
-		sprite.position = Vector3(m.x, high, m.y)
+		# one write, and none for who stands still: each moves the shadow as well
+		var stand := Transform3D(Basis.from_scale(Vector3(swell * (1.0 - breathe), swell * (1.0 + breathe), 1.0)), Vector3(m.x, high, m.y))
+		if sprite.transform != stand:
+			sprite.transform = stand
 		sprite.visible = true
 		_life_bar(m, high + tall * swell * (1.0 + breathe), tall * 0.45)
 		var r: float = float(Sim.KINDS[k][2]) * 2.1
-		_shadows.multimesh.set_instance_transform(s, Transform3D(Basis().scaled(Vector3(r, 1, r * 0.75)), Vector3(m.x, 0.03, m.y)))
-		_shadows.multimesh.set_instance_color(s, Color.WHITE)
+		_shadows.multimesh.set_instance_transform(s, Transform3D(Basis.from_scale(Vector3(r, 1, r * 0.75)), Vector3(m.x, 0.03, m.y)))
 		s += 1
-	for i in range(used, POOL):
-		_pool[i].visible = false
 	_shadows.multimesh.visible_instance_count = s
 
 
@@ -1022,7 +1080,12 @@ func event(e: Array) -> void:
 	if str(e[0]) in ["slash", "slash3", "shot", "shot_full", "dash"]:
 		_attack = 0.22
 	match str(e[0]):
-		"die":                           # the body bursts into black smoke with a violet heart
+		"hurt":
+			_figures.struck(e[1], e[2], _time)
+			super.event(e)
+		"die":                           # the body falls, in a burst of black smoke with a violet heart
+			if _figures.has(NAMES[int(e[3])]):
+				_figures.fall(self, _creature, NAMES[int(e[3])], e[1], e[2])
 			var big: float = 2.2 if int(e[3]) == Sim.BRUTE or int(e[3]) == Sim.MOTHER else (3.2 if int(e[3]) == Sim.ECLIPSE else 1.0)
 			for i in 3:
 				_smoke(Vector3(e[1], 0.25 + i * 0.12 * big, e[2]) + Vector3(sin(i * 2.4), 0, cos(i * 2.4)) * 0.4 * big, Color(0.07, 0.02, 0.12, 0.5), 0.55 * big, 0.4)
