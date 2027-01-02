@@ -36,6 +36,9 @@ var sim: Sim
 var camera := Camera3D.new()
 var eye := Vector3(0, 11.0, 7.6)          ## where the camera stands over the hero
 var calm := false
+var sun := DirectionalLight3D.new()
+var env := Environment.new()
+var bar_tall := 0.15
 var _hero := Node3D.new()
 var _weapon := Node3D.new()
 var _lamp := OmniLight3D.new()
@@ -80,16 +83,15 @@ class Friend:
 
 
 func _ready() -> void:
-	var env := WorldEnvironment.new()
-	var e := Environment.new()
+	var world_env := WorldEnvironment.new()
+	var e := env
 	e.background_mode = Environment.BG_COLOR
 	e.background_color = Look.BG2
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	e.ambient_light_color = Color("9fb4d8")
 	e.ambient_light_energy = 0.8
-	env.environment = e
-	add_child(env)
-	var sun := DirectionalLight3D.new()
+	world_env.environment = e
+	add_child(world_env)
 	sun.rotation_degrees = Vector3(-55, 35, 0)
 	sun.light_energy = 0.95
 	sun.light_color = Color("cfd8ff")
@@ -275,7 +277,7 @@ func _multi(mesh: Mesh, mat: Material, count: int, colors: bool) -> MultiMeshIns
 	var i := MultiMeshInstance3D.new()
 	i.multimesh = mm
 	i.material_override = mat
-	i.custom_aabb = AABB(Vector3(-5, -5, -5), Vector3(110, 20, 80))
+	i.custom_aabb = AABB(Vector3(-25, -10, -25), Vector3(146, 35, 114))
 	add_child(i)
 	return i
 
@@ -605,7 +607,7 @@ func _life_bar(m: Sim.Mob, top: float, width: float) -> void:
 	if m.dead or m.hp <= 0.0 or m.hp >= m.max_hp or _bar_n >= MAX_MOBS:
 		return
 	var w := clampf(width, 0.7, 1.8)
-	_bars.multimesh.set_instance_transform(_bar_n, Transform3D(Basis().scaled(Vector3(w, 0.15, 1.0)), Vector3(m.x, top + 0.22, m.y)))
+	_bars.multimesh.set_instance_transform(_bar_n, Transform3D(Basis().scaled(Vector3(w, bar_tall, 1.0)), Vector3(m.x, top + 0.22, m.y)))
 	_bars.multimesh.set_instance_color(_bar_n, Color(clampf(m.hp / m.max_hp, 0.0, 1.0), 0, 0, 1))
 	_bar_n += 1
 

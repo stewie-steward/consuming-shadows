@@ -19,7 +19,8 @@ const BUTTONS := {
 	"skills": [Vector2(1578, 140), 64.0],
 	"trade": [Vector2(1305, 830), 76.0],
 }
-const NAMES := [{"alt": "BLOCK", "skill1": "DASH", "skill2": "WHIRL"}, {"alt": "VOLLEY", "skill1": "RAIN", "skill2": "SNARE"}]
+const NAMES := [{"alt": "Block", "skill1": "Dash", "skill2": "Whirl"}, {"alt": "Volley", "skill1": "Rain", "skill2": "Snare"}]
+const SLOTS := {"alt": 1, "skill1": 2, "skill2": 3, "dodge": 4}   ## as the skill bar counts them, for the wait
 
 var app
 var enabled := false                     ## the first touch turns it on, a key or a gamepad button off
@@ -130,36 +131,43 @@ func _draw() -> void:
 	if app.sim == null:
 		return
 	var sim: Sim = app.sim
-	var base := Color(Look.BG2, 0.38)
 	var o := _stick_o if _stick_on else REST_STICK
 	var k := o + (_stick_p - _stick_o).limit_length(R_STICK) if _stick_on else REST_STICK
-	draw_circle(o, R_STICK, base, true, -1.0, true)
-	draw_arc(o, R_STICK, 0.0, TAU, 64, Color(Look.ACCENT, 0.55 if _stick_on else 0.28), 4.0, true)
-	draw_circle(k, 54.0, Color(Look.ACCENT, 0.55 if _stick_on else 0.22), true, -1.0, true)
-	var waits := {"attack": 0.0, "dodge": sim.h.cd_dodge / 0.9, "alt": sim.h.cd_alt / (1.4 if sim.h.cls == 0 else 3.0), "skill1": sim.h.cd_skill1 / (4.0 if sim.h.cls == 0 else 6.0), "skill2": sim.h.cd_skill2 / (7.0 if sim.h.cls == 0 else 8.0), "tea": 0.0}
+	var lit := 1.0 if _stick_on else 0.6
+	draw_circle(o, R_STICK, Color(Look.BG1, 0.34), true, -1.0, true)
+	draw_texture_rect(Look.art("slot_round"), Rect2(o - Vector2(R_STICK, R_STICK) * 1.06, Vector2(R_STICK, R_STICK) * 2.12), false, Color(1, 1, 1, 0.75 * lit))
+	Look.disc(self, k, 62.0, Look.art("orb_empty"), Color(1.6, 1.4, 1.2, lit))
+	draw_texture_rect(Look.art("slot_round"), Rect2(k - Vector2(70, 70), Vector2(140, 140)), false, Color(1, 1, 1, lit))
+	var left := {"alt": sim.h.cd_alt, "skill1": sim.h.cd_skill1, "skill2": sim.h.cd_skill2, "dodge": sim.h.cd_dodge}
 	for n: String in BUTTONS:
 		if n == "trade" and not sim.at_trader():
 			continue
 		var at: Vector2 = BUTTONS[n][0]
 		var r: float = BUTTONS[n][1]
-		var col := Look.GOLD if n == "attack" else (Look.OK if n == "dodge" or n == "tea" else Look.ACCENT)
 		var on := held.has(n)
-		draw_circle(at, r, Color(Look.BG2, 0.6 if on else 0.4), true, -1.0, true)
-		draw_arc(at, r, 0.0, TAU, 48, Color(col, 0.95 if on else 0.55), 4.0, true)
-		var wait: float = clampf(waits.get(n, 0.0), 0.0, 1.0)
-		if wait > 0.0:
-			draw_arc(at, r - 9.0, -PI / 2, -PI / 2 + TAU * wait, 40, Color(Look.MUTED, 0.8), 10.0, true)
-		var label: String = NAMES[sim.h.cls].get(n, n.to_upper())
+		var wait := Look.wait_part("%d/%d" % [sim.h.cls, SLOTS[n]], left[n]) if SLOTS.has(n) else 0.0
 		var picture := "a_" + str({"alt": "block" if sim.h.cls == 0 else "volley", "skill1": "dash" if sim.h.cls == 0 else "rain", "skill2": "whirl" if sim.h.cls == 0 else "snare", "attack": "attack_sam" if sim.h.cls == 0 else "attack_yum"}.get(n, n))
-		if n != "pause":
-			Look.round_icon(self, at, r - 12.0, picture, 0.35 if wait > 0.0 else (1.0 if on else 0.85))
-		if n == "tea":
-			label = "TEA %d" % sim.h.teas
-		if n == "skills" and sim.points() > 0:
-			label = "SKILL %d" % sim.points()
-			draw_arc(at, r + 7.0, 0.0, TAU, 48, Look.GOLD, 5.0, true)
+		draw_circle(at + Vector2(0, 5), r, Color(0, 0, 0, 0.4), true, -1.0, true)
 		if n == "pause":
-			draw_rect(Rect2(at + Vector2(-14, -18), Vector2(10, 36)), Color(Look.TEXT, 0.85))
-			draw_rect(Rect2(at + Vector2(4, -18), Vector2(10, 36)), Color(Look.TEXT, 0.85))
+			Look.disc(self, at, r - 6.0, Look.art("orb_empty"), Color(1.3, 1.2, 1.1))
 		else:
-			Look.text(self, at + Vector2(0, r - 8.0), label, 30 if n == "attack" else 22, Color(Look.TEXT, 0.5 if wait > 0.0 else 1.0), 1)
+			Look.round_icon(self, at, r - 7.0, picture, 0.65 if wait > 0.0 else (1.25 if on else 1.0))
+		Look.sweep(self, at, r - 8.0, wait)
+		var tint := Color(1.6, 1.4, 1.0) if on else Color.WHITE
+		draw_texture_rect(Look.art("slot_round"), Rect2(at - Vector2(r, r), Vector2(r, r) * 2.0), false, tint)
+		var label: String = NAMES[sim.h.cls].get(n, n.capitalize())
+		if n == "tea":
+			label = "Tea %d" % sim.h.teas
+		if n == "skills" and sim.points() > 0:
+			label = "Skill %d" % sim.points()
+			draw_arc(at, r + 6.0, 0.0, TAU, 48, Look.GOLD, 5.0, true)
+		if n == "pause":
+			for x in [-17.0, 5.0]:
+				draw_rect(Rect2(at + Vector2(x, -20), Vector2(12, 40)), Look.TEXT)
+		else:
+			var size_ := 36 if n == "attack" else 30
+			var w := Look.font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, size_).x + 26.0
+			Look.frame(self, Rect2(at.x - w * 0.5, at.y + r - 4.0 - size_ * 0.95, w, size_ * 1.3), "plate")   # dark under the name: the rim is bright
+			Look.text(self, at + Vector2(0, r - 4.0), label, size_, Color(Look.TEXT, 0.6 if wait > 0.0 else 1.0), 1)
+		if wait > 0.0 and r > 70.0:
+			Look.heading(self, at + Vector2(0, 14), "%.1f" % left[n], 40, Look.TEXT)

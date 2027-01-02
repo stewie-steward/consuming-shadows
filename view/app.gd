@@ -150,6 +150,8 @@ func _entries() -> Dictionary:
 		"audio": true,
 		"music": false,
 		"wipe": _wipe,
+		"cloud": {"id": "consuming-shadows", "slots": _cloud_slots, "busy": func() -> bool: return held or (sim != null and menu.page != "main"),
+			"score": _cloud_score, "filters": [["hero", "HERO"]]},
 		"empty_board": "NO ENTRY YET. LIGHT A LANTERN.",
 	}
 
@@ -515,7 +517,7 @@ func show_skills() -> void:
 	if sim == null:
 		return
 	var p := sim.points()
-	var box := _open("skills", "SKILLS  -  level %d, %d point%s" % [sim.h.level, p, "" if p == 1 else "s"], 1800.0, 0.94)
+	var box := _open("skills", "SKILLS  -  level %d, %d point%s" % [sim.h.level, p, "" if p == 1 else "s"], 1776.0, 0.9)
 	get_tree().paused = online == null
 	var cols := HBoxContainer.new()
 	cols.add_theme_constant_override("separation", 18)
@@ -523,7 +525,7 @@ func show_skills() -> void:
 	var lists: Array[VBoxContainer] = []
 	for i in 3:
 		var v := VBoxContainer.new()
-		v.custom_minimum_size.x = 588
+		v.custom_minimum_size.x = 580
 		v.add_theme_constant_override("separation", 10)
 		cols.add_child(v)
 		_label(v, Skills.BRANCHES[sim.h.cls][i], 34, Look.GOLD)
@@ -543,8 +545,11 @@ func show_skills() -> void:
 		b.expand_icon = true
 		b.add_theme_constant_override("icon_max_width", 88)
 		b.disabled = p <= 0 or not open or have >= int(s.max)
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART   # a long line must not widen its column
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		if have > 0:
-			b.add_theme_stylebox_override("disabled", _style(Look.BG0, Look.OK, 3))
+			b.add_theme_stylebox_override("normal", Look.box("button_have"))
+			b.add_theme_stylebox_override("disabled", Look.box("button_have"))
 			b.add_theme_color_override("font_disabled_color", Look.TEXT)
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -622,6 +627,26 @@ func _apply_settings() -> void:
 	world.calm = menu.prefs.video.calm
 
 
+## the run as the play server keeps it
+func _cloud_slots() -> Dictionary:
+	return {"run": {
+		"read": func() -> PackedByteArray: return FileAccess.get_file_as_bytes("user://run.sav") if FileAccess.file_exists("user://run.sav") else PackedByteArray(),
+		"write": func(b: PackedByteArray) -> void:
+			if b.is_empty():
+				DirAccess.remove_absolute(ProjectSettings.globalize_path("user://run.sav"))
+			else:
+				var f := FileAccess.open("user://run.sav", FileAccess.WRITE)
+				if f != null:
+					f.store_buffer(b)}}
+
+
+## tuned runs do not go on the shared leaderboard; a run stays one entry there
+func _cloud_score(e: Dictionary) -> Dictionary:
+	if str(e.get("diff", "")) != "normal":
+		return {}
+	return {"filters": {"hero": str(e.get("hero", ""))}, "detail": {"province": int(e.get("province", 1))}, "run": str(int(e.get("run", 0)))}
+
+
 ## the run is kept at the start of every province
 func _save_run() -> void:
 	if not keep or replay != null or online != null:
@@ -654,32 +679,22 @@ func continue_run() -> void:
 
 # ---------------------------------------------------------------- pages
 
-func _style(fill: Color, ring: Color, width: int) -> StyleBoxFlat:
-	var s := StyleBoxFlat.new()
-	s.bg_color = fill
-	s.border_color = ring
-	s.set_border_width_all(width)
-	s.corner_radius_top_left = 12
-	s.corner_radius_bottom_right = 12
-	s.corner_detail = 1
-	s.content_margin_left = 22
-	s.content_margin_right = 22
-	s.content_margin_top = 8
-	s.content_margin_bottom = 8
-	return s
-
-
 func _make_theme() -> void:
 	_theme.default_font = Look.font
 	_theme.default_font_size = 40
 	for t in ["Button", "CheckButton"]:
-		_theme.set_stylebox("normal", t, _style(Look.BG1, Look.LINE, 2))
-		_theme.set_stylebox("hover", t, _style(Look.BG0, Look.ACCENT, 2))
-		_theme.set_stylebox("pressed", t, _style(Look.BG0, Look.ACCENT, 3))
-		_theme.set_stylebox("focus", t, _style(Color(0, 0, 0, 0), Look.OK, 3))
-		_theme.set_stylebox("disabled", t, _style(Look.BG2, Color(Look.MUTED, 0.4), 2))
+		_theme.set_stylebox("normal", t, Look.box("button"))
+		_theme.set_stylebox("hover", t, Look.box("button_hover"))
+		_theme.set_stylebox("pressed", t, Look.box("button_pressed"))
+		_theme.set_stylebox("focus", t, Look.box("button_focus"))
+		_theme.set_stylebox("disabled", t, Look.box("button_off"))
 		_theme.set_color("font_color", t, Look.TEXT)
+		_theme.set_color("font_hover_color", t, Color.WHITE)
+		_theme.set_color("font_focus_color", t, Color.WHITE)
+		_theme.set_color("font_disabled_color", t, Color(Look.MUTED, 0.6))
 	_theme.set_color("font_color", "Label", Look.TEXT)
+	_theme.set_color("font_outline_color", "Label", Look.INK)
+	_theme.set_constant("outline_size", "Label", 4)
 
 
 func _close() -> void:
@@ -704,11 +719,16 @@ func _open(name_: String, title: String, width := 700.0, dim := 0.72) -> VBoxCon
 	var center := CenterContainer.new()
 	center.size = Vector2(1920, 1080)
 	_sheet.add_child(center)
+	var panel := PanelContainer.new()          # every page lies on a lacquer board
+	panel.add_theme_stylebox_override("panel", Look.box("panel"))
+	center.add_child(panel)
 	var box := VBoxContainer.new()
 	box.custom_minimum_size.x = width
 	box.add_theme_constant_override("separation", 14)
-	center.add_child(box)
-	_label(box, title, 68, Look.ACCENT)
+	panel.add_child(box)
+	var head := _label(box, title, 64, Look.ACCENT)
+	head.add_theme_font_override("font", Look.title_font)
+	head.add_theme_constant_override("outline_size", 10)
 	return box
 
 
@@ -802,7 +822,7 @@ func show_bag() -> void:
 			cell.custom_minimum_size.x = 730
 			grid.add_child(cell)
 			_item_picture(cell, it, 72)
-			var w := _label(cell, "%s\n%s" % [it.name, Loot.describe(it)], 20, Look.RANK_COLORS[it.rank])
+			var w := _label(cell, "%s\n%s" % [it.name, Loot.describe(it)], 22, Look.RANK_COLORS[it.rank])
 			w.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			w.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	var scroll := ScrollContainer.new()
@@ -837,8 +857,14 @@ func show_bag() -> void:
 ## the item's icon in a frame of its rank colour
 func _item_picture(box: Container, it: Dictionary, side: int) -> void:
 	var frame := PanelContainer.new()
-	var style := _style(Look.BG1, Look.RANK_COLORS[int(it.rank)], 3)
-	style.set_content_margin_all(4)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Look.BG1
+	style.border_color = Look.RANK_COLORS[int(it.rank)].darkened(0.15)
+	style.set_border_width_all(3)
+	style.set_corner_radius_all(10)
+	style.shadow_color = Color(Look.RANK_COLORS[int(it.rank)], 0.25)
+	style.shadow_size = 6
+	style.set_content_margin_all(6)
 	frame.add_theme_stylebox_override("panel", style)
 	frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var picture := TextureRect.new()
@@ -851,8 +877,10 @@ func _item_picture(box: Container, it: Dictionary, side: int) -> void:
 
 
 func show_cleared() -> void:
-	var box := _open("cleared", "THE LANTERN BURNS")
+	var box := _open("cleared", "THE LANTERN BURNS", 900.0)
 	_label(box, "Province %d is yours again.\n%d Unlit cut down, %d gold." % [sim.depth, sim.h.kills, sim.h.gold], 32)
+	if menu.cloud.available:
+		_shared_line(box)
 	_button(box, "ON TO PROVINCE %d" % (sim.depth + 1), func() -> void: _level(sim.h.cls, sim.depth + 1, sim.carry()), true)
 	_button(box, "SKILLS  (%d to spend)" % sim.points(), show_skills)
 	_button(box, "BAG", show_bag)
@@ -863,6 +891,16 @@ func show_cleared() -> void:
 		var depth := sim.depth + 1
 		_level(cls, depth, carry)
 		show_main())
+
+
+## the place on the shared leaderboard, which may arrive after the page
+func _shared_line(box: Control) -> void:
+	var l := _label(box, menu.cloud.line, 24)
+	var update := func() -> void:
+		if is_instance_valid(l):
+			l.text = menu.cloud.line
+	menu.cloud.line_changed.connect(update)
+	l.tree_exiting.connect(func() -> void: menu.cloud.line_changed.disconnect(update))
 
 
 ## a match: a province begins for everybody
